@@ -913,8 +913,8 @@ proc accSafeLocal(c: var Context; s: SymId; kind: ElemKind; bits: int): bool =
 proc storedLeaves(c: Context; plan: LoopPlan; storeLval: Cursor): Leaves =
   ## What the loop's one store writes, as type-based aliasing sees it: the
   ## stored location's own type. When typenav does not know it, the lanes say
-  ## what it is, and a 64-bit integer lane may hold a pointer
-  ## (`matchDirectPat` copies those as integers).
+  ## its width but not its signedness, and a 64-bit integer lane may hold a
+  ## pointer (`matchDirectPat` copies those as integers).
   if not plan.hasStore:
     result = {}
   else:
@@ -924,10 +924,10 @@ proc storedLeaves(c: Context; plan: LoopPlan; storeLval: Cursor): Leaves =
         result = if plan.elemBits == 32: {lkF32} else: {lkF64}
       else:
         case plan.elemBits
-        of 8: result = {lkByte}
-        of 16: result = {lkI16}
-        of 32: result = {lkI32}
-        else: result = {lkI64, lkPtr}
+        of 8: result = {lkI8, lkU8, lkChar, lkBool}
+        of 16: result = {lkI16, lkU16}
+        of 32: result = {lkI32, lkU32}
+        else: result = {lkI64, lkU64, lkPtr}
 
 proc invariantTree(c: Context; v: Invariance; n: Cursor; isLoc = false): bool =
   ## `n` (a location when `isLoc`) is the same in every iteration.

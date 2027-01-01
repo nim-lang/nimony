@@ -2315,11 +2315,11 @@ rules with a pointer cast can be miscompiled at `--opt:speed`.
 **The rules.** A `ptr T`, a `ptr UncheckedArray[T]` (and an `openArray[T]`) is
 assumed to point to storage that really holds a `T`:
 
-- A store through it can only change locations of a compatible scalar type.
-  Signedness does not matter (`int32` and `uint32` alias), width does
-  (`int32` and `int64` do not), and a float never aliases an integer.
-  Unlike in C, bytes are not special: a store through a `ptr byte`
-  or a `ptr char` changes only bytes.
+- A store through it can only change locations of its own scalar type.
+  Width and signedness both matter: `int32` aliases neither `int64` nor
+  `uint32`, and a float never aliases an integer. `char`, `bool` and `uint8`
+  are three different types. Unlike in C, one-byte types are not special: a
+  store through a `ptr byte` changes only `byte`s.
 - An element of a `ptr UncheckedArray[T]` is always an array element. A store
   to `p[i]` can change another array element, or whatever some other pointer
   points to (`addr a[i]` points to an element), but never a plain variable
@@ -2340,8 +2340,11 @@ integer (address arithmetic such as `cast[ptr T](cast[uint](p) + 8)`) or
 from a pointer to a different type (`cast[ptr UncheckedArray[byte]](addr obj)`).
 Within the routine that performs it, the optimizer follows such a pointer
 through local variables. An access through a punned pointer, and any store
-that might meet one, falls back to C's rules: different scalar types do not
-alias, except that a one-byte access aliases everything.
+that might meet one, loses the second rule: an element of a punned
+`ptr UncheckedArray[T]` may be a plain variable or an object field. The first
+rule still holds: a punned `ptr UncheckedArray[byte]` changes only `byte`s,
+so viewing an object as bytes and writing them leaves the optimizer free to
+keep the object's `int` fields in registers.
 
 **The contract for code that puns.** A punned pointer is only tracked inside
 the routine that creates it, and that includes routines inlined into it.

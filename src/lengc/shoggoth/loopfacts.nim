@@ -25,34 +25,34 @@
 ## * Whoever holds a pointer to a `T` holds a pointer to a real `T`. A cast
 ##   in a callee is taken to be a low-level operation that restores type
 ##   safety before it returns (`alloc`, a float's bits as an integer).
-## * Then a one-byte store reaches only bytes, and an array element store
-##   (`(at A i)`, `(pat P i)` of a scalar type, `ssElem`) reaches only array
-##   elements: without a cast there is no way to index a pointer that aims at
-##   a plain field or variable. What it can still reach is another element,
-##   or whatever a pointer points to, as `addr a[i]` points to an element.
+## * Then a store reaches only locations of its own scalar type. The types
+##   are told apart exactly: signedness matters (`int32` and `uint32` do not
+##   alias), `char`, `bool` and `uint8` are three types, and unlike in C a
+##   one-byte store is not special.
+## * And an array element store (`(at A i)`, `(pat P i)` of a scalar type,
+##   `ssElem`) reaches only array elements: without a cast there is no way to
+##   index a pointer that aims at a plain field or variable. What it can still
+##   reach is another element, or whatever a pointer points to, as
+##   `addr a[i]` points to an element.
 ##
-## An access whose address comes from a *punning cast* is exempt
-## (`accessPunned`): for it, and for the store if the store's address does,
-## C's rules apply, the ones the C backend's output is compiled under anyway
-## (`gcc -O3` without `-fno-strict-aliasing`): a store cannot modify a location
-## of a different scalar type, except that a one-byte store aliases
-## everything. A punning cast is a cast to a pointer type from an integer
-## (address arithmetic) or from a pointer to another type. Two casts to a
-## pointer keep the contract (`benignPointerCast`): an untyped `pointer`
-## given its type (what `alloc` returns), and an array, or one of its
-## elements, seen as an `UncheckedArray` of its own element type
+## An access whose address comes from a *punning cast* (`accessPunned`) loses
+## the element rule: for it, and for the store if the store's address does,
+## only the scalar types decide. A punning cast is a cast to a pointer type
+## from an integer (address arithmetic) or from a pointer to another type. Two
+## casts to a pointer keep the contract (`benignPointerCast`): an untyped
+## `pointer` given its type (what `alloc` returns), and an array, or one of
+## its elements, seen as an `UncheckedArray` of its own element type
 ## (`toOpenArray`).
 ##
 ## Provenance is followed through the body's locals (`Facts.punned`), inlined
 ## callees included, so a punning string routine inlined into a cast-free
-## proc still has its own loops judged by C's rules. A pointer that travels
-## through memory — stored into a heap object, loaded back — is trusted; so is
-## what a call returns. What the contract gives up is the caller that
-## type-puns (`cast[ptr UncheckedArray[byte]](addr obj)`) and hands both the
-## pointer and `obj` to a proc that does not.
+## proc still has its own loops judged without the element rule. A pointer
+## that travels through memory — stored into a heap object, loaded back — is
+## trusted; so is what a call returns. What the contract gives up is the
+## caller that type-puns (`cast[ptr UncheckedArray[byte]](addr obj)`) and
+## hands both the pointer and `obj` to a proc that does not.
 ##
-## An unresolved type aliases everything under both rules; all pointers alias
-## each other.
+## An unresolved type aliases everything; all pointers alias each other.
 
 import std / [tables, sets]
 import ".." / ".." / "lib" / nifcoreparse   # re-exports nifcore
@@ -69,9 +69,10 @@ else:
 
 type
   LeafKind* = enum
-    ## The scalar classes type-based aliasing distinguishes. Signedness does not
-    ## matter (C lets `int` and `unsigned` alias), width does.
-    lkByte, lkI16, lkI32, lkI64, lkF32, lkF64, lkPtr, lkUnknown
+    ## The scalar types type-based aliasing distinguishes: width and
+    ## signedness both matter, and no one-byte type is special.
+    lkI8, lkU8, lkChar, lkBool, lkI16, lkU16, lkI32, lkU32, lkI64, lkU64,
+    lkF32, lkF64, lkPtr, lkUnknown
 
   Leaves* = set[LeafKind]
 
@@ -319,16 +320,19 @@ proc leavesOf*(m: ptr MainModule; t: Cursor; depth = 0): Leaves =
   let b = navigateToObjectBody(m[], t)
   if b.kind != TagLit: return {lkUnknown}
   case b.typeKind
-  of IT, UT, CT:
+  of CT: {lkChar}
+  of IT, UT:
     let bits = b.childCursor
     if bits.kind != IntLit: return {lkUnknown}
+    let signed = b.typeKind == IT
     case intVal(bits)
-    of 8: {lkByte}
-    of 16: {lkI16}
-    of 32: {lkI32}
-    of 64: {lkI64}
-    else: {lkI32, lkI64}                      # `(i -1)`: the target's word
-  of BoolT: {lkByte}
+    of 8: (if signed: {lkI8} else: {lkU8})
+    of 16: (if signed: {lkI16} else: {lkU16})
+    of 32: (if signed: {lkI32} else: {lkU32})
+    of 64: (if signed: {lkI64} else: {lkU64})
+    else:                                     # `(i -1)`: the target's word
+      (if signed: {lkI32, lkI64} else: {lkU32, lkU64})
+  of BoolT: {lkBool}
   of FT:
     let bits = b.childCursor
     if bits.kind == IntLit and intVal(bits) == 32: {lkF32}
@@ -357,12 +361,11 @@ proc leavesOf*(m: ptr MainModule; t: Cursor; depth = 0): Leaves =
   else: {lkUnknown}
 
 func mayClobber*(stored, loaded: Leaves): bool {.inline.} =
-  ## C's rule: can a store of `stored` change a location of type `loaded`? A
-  ## loop that stores nothing (`stored == {}`, a pure reduction) changes
-  ## nothing.
+  ## Can a store of `stored` change a location of type `loaded`? Only when
+  ## they share a scalar type. A loop that stores nothing (`stored == {}`, a
+  ## pure reduction) changes nothing.
   stored != {} and
-    (lkUnknown in stored + loaded or lkByte in stored + loaded or
-     stored * loaded != {})
+    (lkUnknown in stored + loaded or stored * loaded != {})
 
 proc elemStoreReaches(n: Cursor): bool =
   ## Can an array element store write the location `n`, neither of them
@@ -377,15 +380,11 @@ proc elemStoreReaches(n: Cursor): bool =
 proc storeMayWrite*(f: Facts; v: Invariance; n: Cursor): bool =
   ## Can one of the loop's stores change the location `n`? The type-safety
   ## contract in the module header says which rules apply.
-  let loaded = leavesOf(v.m, getType(v.m[], n))
-  if v.stored == {}:
-    result = false
-  elif v.storePunned or accessPunned(f, n):
-    result = mayClobber(v.stored, loaded)
-  elif v.storeShape == ssElem and not elemStoreReaches(n):
+  if v.storeShape == ssElem and not v.storePunned and
+     not elemStoreReaches(n) and not accessPunned(f, n):
     result = false
   else:
-    result = lkUnknown in v.stored + loaded or v.stored * loaded != {}
+    result = mayClobber(v.stored, leavesOf(v.m, getType(v.m[], n)))
 
 # ---- loop invariance -------------------------------------------------------
 

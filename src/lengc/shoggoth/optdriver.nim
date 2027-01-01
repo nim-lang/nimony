@@ -594,11 +594,12 @@ when isMainModule:
             doAssert "(instr vdupi." in got, got
             doAssert ("(instr vaddi." in got) == name.startsWith("add"), got
   block type_safety_contract_decides_byte_stores:
-    # `q[i] = g` with `g` of unknown type: under C's rules a byte store may
-    # write anything, `g` included, so the broadcast would be wrong. The
-    # type-safety contract (`loopfacts`) says it cannot, unless `q` comes from a
-    # punning cast: raw memory getting its type (`alloc`'s `pointer`) keeps the
-    # contract, address arithmetic does not.
+    # `q[i] = g` with `g` of unknown type: the scalar types cannot tell whether
+    # the store writes `g`, so the broadcast would be wrong. The element rule
+    # of the type-safety contract (`loopfacts`) says it cannot, as `g` is no
+    # array element, unless `q` comes from a punning cast: raw memory getting
+    # its type (`alloc`'s `pointer`) keeps the contract, address arithmetic
+    # does not.
     proc vectorizedWith(src: string; got: var string): bool =
       var b = parseFromBuffer(
         "(stmts (proc :f.0 (params (param :r.0 . (ptr (void))) " &
