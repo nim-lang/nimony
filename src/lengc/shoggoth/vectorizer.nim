@@ -83,6 +83,7 @@ import ".." / typenav                         # getType — typed symbol widths
 import patchsets
 import unswitch                              # splitGuardedLoop, runUnswitch
 import countedloops                           # detectGuardedLoop
+import loopfacts                              # Facts, invariantValue/invariantLoc
 
 include ".." / ".." / "lib" / compat2   # getOrQuit (host Nim)
 
@@ -91,6 +92,7 @@ type
     sym: SymId              ## the index local
     invSym: SymId           ## SymId(0) → literal displacement
     invLit: int64           ## used when invSym == SymId(0); plain `iv` → 0
+    invCur: Cursor          ## the `invSym` operand, for `invariantsHold`
 
   AccessKind = enum
     akPtrTemp               ## access through a bound pointer temp
@@ -178,6 +180,7 @@ type
                             ## the proc's params are in the enclosing one
     vectorized*: bool
     addrTaken: HashSet[SymId]  ## what `unswitch` must know about the whole body
+    facts: Facts            ## the body's locals and escapes, for `invariantsHold`
     split: bool             ## may a loop be split on an invariant condition?
     minted: int             ## the body's `` `us `` counter
 
@@ -336,6 +339,7 @@ type
     patBits: int      ## element width of the direct `(pat …)` accesses
     intRows: bool     ## the target has `vaddi`/`vdupi`; without them integer
                       ## elements can only be copied
+    invLeaves: seq[Cursor]  ## the invariant scalar leaves of the lane trees
 
 func roleOf(m: Matcher; s: SymId): LocalKind =
   getOrDefault(m.locals, s).kind              # absent → lkNone
@@ -378,6 +382,7 @@ proc matchIndexExpr(m: Matcher; e0: Cursor; ix: var VecIndex): bool =
         skip c
       elif c.kind == Symbol and symId(c) notin m.assigned and not sawInv:
         ix.invSym = symId(c)
+        ix.invCur = c
         sawInv = true
         skip c
       elif c.kind == IntLit and not sawInv:
@@ -391,18 +396,19 @@ proc matchIndexExpr(m: Matcher; e0: Cursor; ix: var VecIndex): bool =
   else:
     result = false
 
-proc invariantBase(n: Cursor; assigned: HashSet[SymId]): bool =
-  ## An lvalue path whose every mentioned symbol is loop-invariant and whose
-  ## shape is symbols, field selections and derefs only (no calls, no indexing).
+proc isBasePath(n: Cursor): bool =
+  ## An lvalue path of symbols, field selections and derefs only (no calls, no
+  ## indexing): the shape a base or a length may have. That it is also
+  ## loop-invariant is `invariantsHold`'s to prove, once the whole loop is known.
   case n.kind
   of Symbol:
-    result = symId(n) notin assigned
+    result = true
   of TagLit:
     if n.exprKind in {DotC, DerefC}:
       result = true
       var c = sub(n)
       while result and c.hasMore:
-        result = invariantBase(c, assigned)
+        result = isBasePath(c)
         skip c
     else:
       result = false
@@ -440,7 +446,7 @@ proc matchPatLval(m: var Matcher; n: Cursor; acc: var VecAccess): bool =
     var pc = sub(n)
     if pc.hasMore:
       acc.baseCur = pc
-      if invariantBase(pc, m.assigned):
+      if isBasePath(pc):
         skip pc
         if pc.hasMore:
           acc.idx = indexSlot(m, pc)
@@ -493,7 +499,7 @@ proc matchGuardCmp(m: var Matcher; nc: Cursor; g: var VecGuard): bool =
         skip cc
         if cc.hasMore:
           g = VecGuard(kind: gLtLen, idx: idx, lenCur: cc)
-          let invariantLen = invariantBase(cc, m.assigned)
+          let invariantLen = isBasePath(cc)
           skip cc
           result = invariantLen and g.idx >= 0 and not cc.hasMore
     elif cc.hasMore and cc.kind == IntLit and intVal(cc) == 0:
@@ -555,8 +561,13 @@ proc pureLaneTree(m: var Matcher; n: Cursor; isInt: bool): bool =
   of FloatLit: result = true
   of IntLit, UIntLit, CharLit: result = isInt and hasRows
   of Symbol:
-    result = m.roleOf(symId(n)) == lkValue or
-             (hasRows and symId(n) notin m.assigned)
+    if m.roleOf(symId(n)) == lkValue:
+      result = true
+    elif hasRows and symId(n) notin m.assigned:
+      m.invLeaves.add n
+      result = true
+    else:
+      result = false
   of TagLit:
     if sufFloatLit(n).ok:
       result = true
@@ -899,6 +910,60 @@ proc accSafeLocal(c: var Context; s: SymId; kind: ElemKind; bits: int): bool =
   scanAccUses(cursorAt(c.orig[], 0), s, kind, bits, declOk, addrTaken)
   result = declOk and not addrTaken
 
+proc storedLeaves(c: Context; plan: LoopPlan; storeLval: Cursor): Leaves =
+  ## What the loop's one store writes, as type-based aliasing sees it: the
+  ## stored location's own type. When typenav does not know it, the lanes say
+  ## its width but not its signedness, and a 64-bit integer lane may hold a
+  ## pointer (`matchDirectPat` copies those as integers).
+  if not plan.hasStore:
+    result = {}
+  else:
+    result = leavesOf(c.m, getType(c.m[], storeLval))
+    if lkUnknown in result:
+      if plan.elemKind == ekFloat:
+        result = if plan.elemBits == 32: {lkF32} else: {lkF64}
+      else:
+        case plan.elemBits
+        of 8: result = {lkI8, lkU8, lkChar, lkBool}
+        of 16: result = {lkI16, lkU16}
+        of 32: result = {lkI32, lkU32}
+        else: result = {lkI64, lkU64, lkPtr}
+
+proc invariantTree(c: Context; v: Invariance; n: Cursor; isLoc = false): bool =
+  ## `n` (a location when `isLoc`) is the same in every iteration.
+  result = if isLoc: invariantLoc(c.facts, v, n) else: invariantValue(c.facts, v, n)
+  when defined(vecDbg):
+    if not result:
+      var db = createTokenBuf(8, c.orig[].pool, c.orig[].tags)
+      db.addSubtree n
+      echo "  not invariant under a store of ", v.stored, ": ", toString(db)
+
+proc invariantsHold(c: Context; m: var Matcher; storeLval: Cursor): bool =
+  ## Everything the vector path evaluates once — before the loop or in its
+  ## checks — while the scalar loop evaluated it in every iteration: the bound,
+  ## the indexes' displacements, the access bases (an `at` base is a location,
+  ## a `pat` base a pointer value), the guards' lengths and the broadcast
+  ## scalars. The matcher only checked their shape; here they must be
+  ## invariant in the sense of `loopfacts`: not written by the loop, and out of
+  ## reach of its store by address or by type. The runtime disjointness test
+  ## covers the ranges the loop accesses, not these.
+  # the one store is always a scalar element: `(pat …)`/`(at …)`, or
+  # `(deref P)` with P bound to one
+  let v = Invariance(m: c.m, iv: m.plan.ivSym, assigned: addr m.assigned,
+                     stored: storedLeaves(c, m.plan, storeLval), storeShape: ssElem,
+                     storePunned: m.plan.hasStore and accessPunned(c.facts, storeLval))
+  result = invariantTree(c, v, m.plan.boundCur)
+  for ix in m.plan.indexes:
+    if result and ix.invSym != SymId(0): result = invariantTree(c, v, ix.invCur)
+  for acc in m.plan.accesses:
+    if result: result = invariantTree(c, v, acc.baseCur, acc.isAt)
+  if result and m.plan.hasStore:
+    result = invariantTree(c, v, m.plan.store.baseCur, m.plan.store.isAt)
+  for g in m.plan.guards:
+    if result and g.kind == gLtLen: result = invariantTree(c, v, g.lenCur)
+  for leaf in m.invLeaves:
+    if result: result = invariantTree(c, v, leaf)
+
 func isI64(t: Cursor): bool =
   t.kind == TagLit and t.typeKind == IT and t.childCursor.kind == IntLit and
     intVal(t.childCursor) == 64
@@ -1020,6 +1085,10 @@ proc matchLoop(c: var Context; d: DetectedLoop; plan: var LoopPlan): bool =
         for r in m.plan.reductions:
           if r.intSum: intR = true else: floatR = true
         result = not (intR and floatR)
+      if result:
+        result = invariantsHold(c, m, storeLval)
+        when defined(vecDbg):
+          if not result: echo "vectorizer reject: not invariant under the loop's store"
       if result:
         swap(plan, m.plan)
       when defined(vecDbg):
@@ -2258,6 +2327,7 @@ type
     vecSuffix*: string      ## suffix of the module-level intrinsic decls
     vecMode*: VecMode       ## `vecOff`: only unswitch
     unswitch*: bool         ## `false`: neither split nor unswitch
+    params*: Cursor         ## the proc's parameter list, `default(Cursor)` if unknown
     vectorized*: bool       ## out: the module needs `addVecIntrinsicDecls`
 
 proc vectorizeInnermost(buf: var TokenBuf; m: var MainModule; o: var LoopOpts;
@@ -2269,6 +2339,7 @@ proc vectorizeInnermost(buf: var TokenBuf; m: var MainModule; o: var LoopOpts;
                           twoAddress = o.vecMode == vecSse,
                           wide = o.vecMode == vecAvx2)
   ctx.split = o.unswitch
+  ctx.facts = gatherFacts(buf, o.params, addr m)
   ctx.minted = minted
   if o.unswitch: collectAddrTaken(beginRead(buf), ctx.addrTaken)
   m.openScope()
@@ -2307,14 +2378,44 @@ when isMainModule:
   proc parse(src: string): TokenBuf =
     parseFromBuffer(src, "M", 100, sharedTags = createLengTagPool())
 
+  proc collectFree(n: Cursor; defs, uses: var HashSet[SymId]) =
+    case n.kind
+    of SymbolDef: defs.incl symId(n)
+    of Symbol: uses.incl symId(n)
+    of TagLit:
+      var c = n
+      c.loopInto:
+        collectFree(c, defs, uses)
+        skip c
+    else: discard
+
+  proc freeSymsAsParams(buf: var TokenBuf): TokenBuf =
+    ## A standalone test body mentions its inputs (`n.0`, `flag.0`, …) without
+    ## declaring them: read them as the params of the proc the body belongs
+    ## to, which is what they would be in real code.
+    var defs, uses = initHashSet[SymId]()
+    collectFree(beginRead(buf), defs, uses)
+    result = createTokenBuf(16, buf.pool, buf.tags)
+    result.openTag tid(ParamsTagId)
+    for u in uses:
+      if u notin defs:
+        result.openTag tid(ParamTagId)
+        result.addSymDef u
+        result.addDotToken()                  # pragmas
+        result.addDotToken()                  # type: the facts do not need one
+        result.closeTag()
+    result.closeTag()
+
   proc runSelfTest(buf: var TokenBuf; wide = false): bool =
     ## A standalone test has only the body buffer: give it an empty type
     ## context in the same pools; `tr` registers the body locals as usual.
     var m = MainModule(pool: buf.pool, tags: buf.tags,
                        builtinTypes: initTable[string, Cursor](),
                        current: TypeScope(locals: initTable[SymId, Cursor]()))
+    var params = freeSymsAsParams(buf)
     var o = LoopOpts(vecSuffix: "vec.M", unswitch: true,
-                     vecMode: if wide: vecAvx2 else: vecNeon)
+                     vecMode: if wide: vecAvx2 else: vecNeon,
+                     params: beginRead(params))
     discard runLoopOpts(buf, addr m, o)
     result = o.vectorized
 

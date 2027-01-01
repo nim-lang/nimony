@@ -45,15 +45,12 @@
 ##
 ## **What makes it sound.** The loop evaluates `B`/`P` and `HI` once per
 ## iteration and `zeroMemIns` evaluates them once, so the rewrite is valid only
-## when no element store can change them. A value rooted at a local whose
-## address is never taken cannot be reached by a store through a pointer. A
-## load in them (a field behind a `deref`, a global) is protected by type-based
-## aliasing, the same rule the C backend's output is already compiled under
-## (`gcc -O3` without `-fno-strict-aliasing`): a store of the element's scalar
-## leaves cannot modify a location of a different scalar type. A one-byte store
-## and an unresolved type alias everything; all pointers alias each other. An
-## `le` bound must be a constant below the induction variable's maximum, or
-## the original loop would never have terminated.
+## when no element store can change them: they must be loop-invariant in the
+## sense of `loopfacts` (the module header there has the rules, the
+## type-safety contract included), which this pass shares with the vectorizer.
+## A scalar element store is an `ssElem` store; an object element writes fields
+## too. An `le` bound must be a constant below the induction variable's
+## maximum, or the original loop would never have terminated.
 ##
 ## The value stored must be all-zero bits — an all-zero object constructor
 ## included, which is what makes the `setLen` tails match. The row is a zero fill
@@ -96,24 +93,10 @@ import ".." / typenav                         # getType / registerLocal / scopes
 import patchsets
 import vmrewriter                             # subtreeEqual
 import countedloops                           # detectGuardedLoop
+import loopfacts                              # Facts, Leaves, invariance
 import ".." / ".." / "lib" / intrinsics       # ZeroMemOp / CopyMemOp
 
 type
-  LeafKind = enum
-    ## The scalar classes type-based aliasing distinguishes. Signedness does not
-    ## matter (C lets `int` and `unsigned` alias), width does.
-    lkByte, lkI16, lkI32, lkI64, lkF32, lkF64, lkPtr, lkUnknown
-
-  Leaves = set[LeafKind]
-
-  Facts = object
-    ## Proc-wide facts the matcher consults, gathered in one walk first.
-    locals: HashSet[SymId]           ## params and every `var` the body declares
-    addrTaken: HashSet[SymId]        ## locals whose location escapes (`addr`/`haddr`)
-    jumpedTo: HashSet[SymId]         ## labels some `jmp` names
-    writes: HashSet[SymId]           ## locals some whole-symbol assignment writes
-    inits: Table[SymId, int]         ## a `var`'s initializer, by position
-
   MemSite = object
     pos: int                         ## the loop / the store
     start: int                       ## what replaces it
@@ -142,97 +125,7 @@ type
 func posOf(s: MemScan; n: Cursor): int {.inline.} =
   cursorToPosition(s.buf[], n)
 
-# ---- proc-wide facts -------------------------------------------------------
-
-proc gather(f: var Facts; buf: TokenBuf; n: Cursor) =
-  if n.kind != TagLit: return
-  case n.stmtKind
-  of JmpS:
-    let l = n.childCursor
-    if l.kind == Symbol: f.jumpedTo.incl l.symId
-  of AsgnS, KeepovfS:
-    let lhs = n.childCursor
-    if lhs.kind == Symbol: f.writes.incl lhs.symId
-  of VarS:
-    var c = n
-    let decl = takeVarDecl(c)
-    if decl.name.kind == SymbolDef:
-      f.locals.incl decl.name.symId
-      if decl.value.kind != DotToken:
-        f.inits[decl.name.symId] = cursorToPosition(buf, decl.value)
-  else:
-    if n.exprKind in {AddrC, HaddrC}:
-      let r = lvalueRoot(n.childCursor)
-      if r != SymId(0): f.addrTaken.incl r
-  var it = n
-  it.into:
-    while it.hasMore:
-      gather(f, buf, it)
-      skip it
-
-proc gatherFacts(buf: var TokenBuf; params: Cursor): Facts =
-  result = Facts()
-  if params.kind == TagLit:
-    var p = params
-    p.loopInto:
-      if p.substructureKind == ParamU:
-        let d = takeParamDecl(p)
-        if d.name.kind == SymbolDef: result.locals.incl d.name.symId
-      else:
-        skip p
-  var n = beginRead(buf)
-  gather(result, buf, n)
-  endRead n
-
 # ---- types -----------------------------------------------------------------
-
-proc leavesOf(m: ptr MainModule; t: Cursor; depth = 0): Leaves =
-  ## The scalar classes a value of type `t` consists of.
-  if depth > 16: return {lkUnknown}
-  let b = navigateToObjectBody(m[], t)
-  if b.kind != TagLit: return {lkUnknown}
-  case b.typeKind
-  of IT, UT, CT:
-    let bits = b.childCursor
-    if bits.kind != IntLit: return {lkUnknown}
-    case intVal(bits)
-    of 8: {lkByte}
-    of 16: {lkI16}
-    of 32: {lkI32}
-    of 64: {lkI64}
-    else: {lkI32, lkI64}                      # `(i -1)`: the target's word
-  of BoolT: {lkByte}
-  of FT:
-    let bits = b.childCursor
-    if bits.kind == IntLit and intVal(bits) == 32: {lkF32}
-    elif bits.kind == IntLit and intVal(bits) == 64: {lkF64}
-    else: {lkUnknown}
-  of PtrT, AptrT, ProctypeT: {lkPtr}
-  of EnumT, ArrayT, FlexarrayT:               # the base / element type comes first
-    leavesOf(m, b.childCursor, depth + 1)
-  of ObjectT, UnionT:
-    var res: Leaves = {}
-    var c = b.childCursor
-    if b.typeKind == ObjectT and c.hasMore:
-      if c.kind != DotToken: res.incl leavesOf(m, c, depth + 1)   # the base object
-      skip c
-    while c.hasMore:
-      if c.kind == TagLit and c.substructureKind == FldU:
-        var f = c.childCursor
-        skip f                                # name
-        if f.hasMore: skip f                  # pragmas
-        if f.hasMore: res.incl leavesOf(m, f, depth + 1)
-        else: res.incl lkUnknown
-      elif c.kind != DotToken:
-        res.incl lkUnknown                    # a case-object branch: not modelled
-      skip c
-    res
-  else: {lkUnknown}
-
-func mayClobber(stored, loaded: Leaves): bool {.inline.} =
-  ## Can a store of `stored` change a location of type `loaded`?
-  lkUnknown in stored + loaded or lkByte in stored + loaded or
-    stored * loaded != {}
 
 proc elemByteSize(m: ptr MainModule; t: Cursor): int =
   ## 1 for a one-byte scalar, 0 for anything else (we only need to know).
@@ -286,9 +179,6 @@ proc truncateTo(m: ptr MainModule; t: Cursor; bits: var uint64; depth = 0): bool
       bits = bits and mask
       if b.typeKind == IT and (bits shr (n - 1)) != 0'u64: bits = bits or not mask
 
-func safeLocal(s: MemScan; sym: SymId): bool {.inline.} =
-  sym in s.facts.locals and sym notin s.facts.addrTaken
-
 proc constBits(s: MemScan; n: Cursor; bits: var uint64; depth = 0): bool =
   ## The bit pattern of a constant: a literal, `true`, `false` or `nil`, seen
   ## through `suf`/`par`, through a `conv`/`cast` to an integer type and
@@ -317,7 +207,7 @@ proc constBits(s: MemScan; n: Cursor; bits: var uint64; depth = 0): bool =
       result = bits == 0'u64
     of Symbol:
       let sym = n.symId
-      if s.safeLocal(sym) and sym notin s.facts.writes and s.facts.inits.hasKey(sym):
+      if s.facts.safeLocal(sym) and sym notin s.facts.writes and s.facts.inits.hasKey(sym):
         var init = cursorAt(s.buf[], s.facts.inits.getOrDefault(sym))
         result = constBits(s, init, bits, depth + 1)
         endRead init
@@ -359,71 +249,6 @@ proc byteValue(s: MemScan; v: Cursor; elemType: Cursor; b: var int64): bool =
   result = constBits(s, v, bits) and
     (bits == 0'u64 or elemByteSize(s.m, elemType) == 1)
   b = int64(bits and 0xFF'u64)
-
-# ---- loop invariance -------------------------------------------------------
-
-proc invariantValue(s: MemScan; n: Cursor; iv: SymId; stored: Leaves): bool
-proc invariantLoc(s: MemScan; n: Cursor; iv: SymId; stored: Leaves): bool =
-  ## The address of location `n` is the same in every iteration.
-  case n.kind
-  of Symbol: n.symId != iv
-  of TagLit:
-    case n.exprKind
-    of DotC, ParC: invariantLoc(s, n.childCursor, iv, stored)
-    of AtC:
-      var c = n.childCursor
-      let base = c
-      skip c
-      invariantLoc(s, base, iv, stored) and invariantValue(s, c, iv, stored)
-    of DerefC: invariantValue(s, n.childCursor, iv, stored)
-    of PatC:
-      var c = n.childCursor
-      let base = c
-      skip c
-      invariantValue(s, base, iv, stored) and invariantValue(s, c, iv, stored)
-    else: false
-  else: false
-
-proc invariantValue(s: MemScan; n: Cursor; iv: SymId; stored: Leaves): bool =
-  ## The value of `n` is the same in every iteration: nothing in it is the
-  ## induction variable, and no element store can change what it reads.
-  case n.kind
-  of IntLit, UIntLit, CharLit, FloatLit: true
-  of Symbol:
-    let sym = n.symId
-    if sym == iv: false
-    elif s.safeLocal(sym): true
-    else:
-      # A global, a proc, or a local whose address escaped: a store reaches
-      # it only if the types allow it.
-      not mayClobber(stored, leavesOf(s.m, getType(s.m[], n)))
-  of TagLit:
-    case n.exprKind
-    of SufC, ParC: invariantValue(s, n.childCursor, iv, stored)
-    of ConvC, CastC:
-      var c = n.childCursor
-      skip c                                  # the type
-      invariantValue(s, c, iv, stored)
-    of AddC, SubC, MulC, DivC, ModC, ShlC, ShrC, BitandC, BitorC, BitxorC,
-       NegC, BitnotC:
-      var c = n.childCursor
-      skip c                                  # the type
-      var res = true
-      while res and c.hasMore:
-        res = invariantValue(s, c, iv, stored)
-        skip c
-      res
-    of AddrC, HaddrC: invariantLoc(s, n.childCursor, iv, stored)
-    of DotC, AtC, DerefC, PatC:
-      # A load. Its address must not move, and the stores must not be able to
-      # write what it reads — unless it reads a local's own storage, which no
-      # store through a pointer reaches.
-      let r = lvalueRoot(n)
-      invariantLoc(s, n, iv, stored) and
-        ((r != SymId(0) and s.safeLocal(r) and n.exprKind in {DotC, AtC}) or
-         not mayClobber(stored, leavesOf(s.m, getType(s.m[], n))))
-    else: false
-  else: false
 
 # ---- the loop ------------------------------------------------------------
 
@@ -472,7 +297,7 @@ proc matchLoop(s: var MemScan; w: Cursor; lm: var LoopMatch): bool =
   ## common.
   lm.loop = detectGuardedLoop(w)
   result = lm.loop.kind in {CountUp, CountUpExclusive} and lm.loop.isUnitStep and
-    s.safeLocal(lm.loop.counterSym)
+    s.facts.safeLocal(lm.loop.counterSym)
   if result:
     lm.iv = lm.loop.counterSym
     var stores = 0
@@ -484,17 +309,30 @@ proc matchLoop(s: var MemScan; w: Cursor; lm: var LoopMatch): bool =
   if result:
     lm.elemType = getNominalType(s.m[], lm.lhs)
 
-proc baseInvariant(s: MemScan; elem: Cursor; iv: SymId; stored: Leaves): bool =
+proc isScalarType(m: ptr MainModule; t: Cursor): bool =
+  let b = navigateToObjectBody(m[], t)
+  result = b.kind == TagLit and
+    b.typeKind in {IT, UT, CT, FT, BoolT, EnumT, PtrT, AptrT, ProctypeT}
+
+proc loopInvariance(s: MemScan; lm: LoopMatch; stored: Leaves): Invariance =
+  ## What the loop's one element store can change: a scalar element is an
+  ## `ssElem` store, an object element writes fields too.
+  Invariance(m: s.m, iv: lm.iv, stored: stored,
+             storeShape: if isScalarType(s.m, lm.elemType): ssElem else: ssAny,
+             storePunned: accessPunned(s.facts, lm.lhs))
+
+proc baseInvariant(s: MemScan; lm: LoopMatch; elem: Cursor; stored: Leaves): bool =
   ## The array (`at`) or pointer (`pat`) an element access indexes is the same
   ## in every iteration.
   let base = elem.childCursor
-  if elem.exprKind == AtC: invariantLoc(s, base, iv, stored)
-  else: invariantValue(s, base, iv, stored)
+  let v = loopInvariance(s, lm, stored)
+  if elem.exprKind == AtC: invariantLoc(s.facts, v, base)
+  else: invariantValue(s.facts, v, base)
 
 proc boundOk(s: MemScan; lm: LoopMatch; stored: Leaves): bool =
   ## `HI` does not change, and the loop terminates: `IV <= HI` with `HI` the
   ## type's maximum never becomes false, and a `memset` must not make it.
-  result = invariantValue(s, lm.loop.stop, lm.iv, stored)
+  result = invariantValue(s.facts, loopInvariance(s, lm, stored), lm.loop.stop)
   if result and lm.loop.kind == CountUp:
     var hv = 0'u64
     var maxv = 0'i64
@@ -506,7 +344,7 @@ proc localArray(s: MemScan; elem: Cursor): SymId =
   result = SymId(0)
   if elem.exprKind == AtC:
     let r = lvalueRoot(elem.childCursor)
-    if r != SymId(0) and s.safeLocal(r): result = r
+    if r != SymId(0) and s.facts.safeLocal(r): result = r
 
 proc staticallyDisjoint(s: MemScan; dst, src: Cursor): bool =
   ## Two element ranges that cannot overlap whatever the pointers hold: arrays
@@ -663,9 +501,9 @@ proc tryLoop(s: var MemScan; w: Cursor) =
     let isCopy = isElemAt(lm.value, lm.iv)
     var byteVal = 0'i64
     let valueOk =
-      if isCopy: baseInvariant(s, lm.value, lm.iv, stored)
+      if isCopy: baseInvariant(s, lm, lm.value, stored)
       else: byteValue(s, lm.value, lm.elemType, byteVal) and byteVal == 0
-    if valueOk and baseInvariant(s, lm.lhs, lm.iv, stored) and boundOk(s, lm, stored):
+    if valueOk and baseInvariant(s, lm, lm.lhs, stored) and boundOk(s, lm, stored):
       let guarded = isCopy and not staticallyDisjoint(s, lm.lhs, lm.value)
       let op = if isCopy: CopyMemOp else: ZeroMemOp
       s.used.incl op
@@ -852,7 +690,8 @@ proc mergeRun(s: var MemScan; base: Cursor; run: seq[StoreEntry];
   if run.len < 2: return
   var stored: Leaves = {}
   for e in run: stored.incl e.leaves
-  if not baseMayTakeAddr(s, base) or not invariantLoc(s, base, SymId(0), stored):
+  if not baseMayTakeAddr(s, base) or not invariantLoc(s.facts, Invariance(m: s.m, stored: stored,
+                                          storePunned: accessPunned(s.facts, base)), base):
     return
   # byte ownership: -2 padding, -1 a field the run does not store, else run index
   var owner = newSeq[int](structSize)
@@ -1034,7 +873,7 @@ proc runMemIdioms*(buf: var TokenBuf; m: ptr MainModule; params: Cursor;
   ## `m` must have the proc's scope open with its params registered.
   result = 0
   if m == nil: return
-  var s = MemScan(buf: addr buf, m: m, facts: gatherFacts(buf, params),
+  var s = MemScan(buf: addr buf, m: m, facts: gatherFacts(buf, params, m),
                   scratch: createTokenBuf(64, buf.pool, buf.tags), opts: opts,
                   suffix: suffix, used: {})
   var root = beginRead(buf)
