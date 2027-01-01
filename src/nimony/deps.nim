@@ -764,14 +764,16 @@ proc processDep(c: var DepContext; n: var Cursor; current: Node) =
           # `-framework Foundation`). nifmake quotes each StringLit as a single argv
           # token, so split into whitespace-separated flags here — otherwise the
           # linker sees `-framework Foundation` as a single unknown argument.
-          for flag in splitWhitespace(pool.strings[n.strId]):
+          let flags = pool.strings[n.strId]
+          for flag in splitWhitespace(flags):
             c.passL.add flag
           inc n
     elif n.cursorTagId == TagId(PassCP):
       n.into:  # (passC …)
         while n.hasMore:
           assert n.isStringLit
-          for flag in splitWhitespace(pool.strings[n.strId]):
+          let flags = pool.strings[n.strId]
+          for flag in splitWhitespace(flags):
             c.passC.add flag
           inc n
     else:

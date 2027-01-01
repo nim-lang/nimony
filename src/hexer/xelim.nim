@@ -1205,6 +1205,53 @@ proc registerForVars(c: var Context; vars: Cursor) =
     let local = asLocal(vars)
     c.typeCache.registerLocal(local.name.symId, vars.symKind, local.typ)
 
+proc isMutableRead(c: var Context; n: Cursor): bool =
+  ## Can the value of the scalar `n` change while a loop runs?
+  case n.kind
+  of Symbol:
+    let kind = c.typeCache.getLocalInfo(n.symId).kind
+    if kind != NoSym:
+      result = kind notin {LetY, GletY, TletY, ConstY, ParamY}
+    else:
+      let res = tryLoadSym(n.symId)
+      result = res.status == LacksNothing and
+        res.decl.symKind in {VarY, GvarY, TvarY, CursorY, ResultY}
+  of TagLit:
+    # calls are bound already, or read by the prover as they are (`s.len`)
+    result = n.exprKind in {DotX, TupatX, ArratX, AtX, DdotX, HderefX, DerefX, PatX}
+  else:
+    result = false
+
+proc trIterArgs(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
+  ## The arguments of an iterator call are evaluated when the loop begins. A
+  ## scalar is a value: it is read into a temp here, or `(hderef `x)` for
+  ## `s[0]` would be read inside the loop, when `s` may have moved (#3821).
+  ## Everything else stays what it is, for the borrow checker to see.
+  tar.m = IsAppend
+  tar.t.addParLe(n.cursorTagId, n.info)
+  n.into:
+    trExpr c, dest, n, tar # the iterator
+    while n.hasMore:
+      let typ = getType(c.typeCache, n, {SkipAliases})
+      if typ.typeKind in {IntT, UIntT, FloatT, BoolT, CharT, EnumT, HoleyEnumT,
+                          RangetypeT} and isMutableRead(c, n):
+        let info = n.info
+        let declType = getType(c, n)
+        var value = initTarget(IsEmpty)
+        trExpr c, dest, n, value
+        let tmp = pool.symId(tempSymName(c))
+        copyIntoKind dest, LetS, info:
+          dest.addSymDef tmp, info
+          dest.addDotToken() # export marker
+          dest.addDotToken() # pragmas
+          dest.copyTree declType
+          dest.addTarget value
+        c.typeCache.registerLocal(tmp, LetY, declType)
+        tar.t.addSymUse tmp, info
+      else:
+        trExpr c, dest, n, tar
+  tar.t.addParRi()
+
 proc trFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
   let info = n.info
   let head = n.load()
@@ -1216,10 +1263,11 @@ proc trFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
       tar.m = IsAppend
       tar.t.addParLe(n.cursorTagId, n.info)
       n.into:
-        trExprLoop c, dest, n, tar
+        if n.exprKind in CallKinds: trIterArgs c, dest, n, tar
+        else: trExprLoop c, dest, n, tar
       tar.t.addParRi()
     elif n.exprKind in CallKinds:
-      trExprLoop c, dest, n, tar
+      trIterArgs c, dest, n, tar
     else:
       trExpr c, dest, n, tar
     dest.addParLe(head.tagId, info)

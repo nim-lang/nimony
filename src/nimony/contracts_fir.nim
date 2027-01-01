@@ -719,11 +719,13 @@ proc checkBorrowConflict(c: var FirContext; mut: Cursor; info: NifLineInfo;
   ## borrower that got its view after `mut` was written.
   var conflict = false
   if held:
-    for b in c.p.flow.borrows:
+    let borrows = move c.p.flow.borrows # moved out: `c` is passed alongside
+    for b in borrows:
       if (justBorrowed == NoSymId or b.borrower != justBorrowed) and
           overlaps(c, mut, true, b.loc, true):
         conflict = true
         break
+    c.p.flow.borrows = borrows
   if not readsInlineTemp(c, mut):
     for t in lentTemps:
       let init = c.p.inlineVars.getOrQuit(t)
@@ -6442,20 +6444,65 @@ proc traverseLoop(c: var FirContext; n: var Cursor) =
   n.into: # loop tag
     analyseLoopBody c, n
 
-proc forIterFirstArg(c: var FirContext; iter: Cursor): Cursor =
-  ## The container a borrowing `for` borrows from: the iterator call's first
-  ## argument. The call may have been hoisted into an inline temp.
+proc forIterCall(c: var FirContext; iter: Cursor): Cursor =
+  ## The iterator call of a `for`, nil for an iterator that is not called here.
+  ## The call may have been hoisted into an inline temp.
   result = default(Cursor)
   var it = iter
   if it.isTagLit and it.exprKind in {HderefX, HaddrX}:
     inc it
   if it.isSymbol and c.p.inlineVars.hasKey(it.symId):
     it = c.p.inlineVars.getOrQuit(it.symId)
-  if it.isTagLit and it.exprKind in CallKinds:
-    var r = it
-    r = sub(r)
+  if it.isTagLit and it.exprKind in CallKinds: result = it
+
+proc forIterFirstArg(c: var FirContext; iter: Cursor): Cursor =
+  ## The container a borrowing `for` borrows from: the iterator call's first
+  ## argument.
+  result = default(Cursor)
+  let call = forIterCall(c, iter)
+  if not cursorIsNil(call):
+    var r = sub(call)
     skip r # the callee
     if r.hasMore: result = r
+
+proc borrowForArg(c: var FirContext; arg: Cursor; borrower: SymId) =
+  let mode = borrowMode(c, arg)
+  if mode != HasAddr and throughPointer(c, arg, {RefT}):
+    # The borrow would be keyed to this location, but an alias of the `ref`
+    # mutates it under another one that does not overlap it:
+    # `for x in r.s: r2.s.add x` reallocates what the loop reads from.
+    buildErr c, arg.info, "cannot iterate over a location reached " &
+      "through a `ref`: an alias of the `ref` could mutate it during the " &
+      "loop; iterate by index, or over `uncheckedBorrow(...)` to take that risk"
+  elif mode.isTracked:
+    c.p.flow.borrows.incl BorrowInfo(borrower: borrower, loc: arg, info: arg.info)
+
+proc borrowForArgs(c: var FirContext; iter: Cursor; borrower: SymId) =
+  ## The call of an inline iterator lasts as long as the loop, and the loop
+  ## body runs during it. Its body was analysed as if its parameters cannot
+  ## change, so an argument it reads through the caller's storage stays
+  ## borrowed until the loop ends; `borrowCheckForCall` checks the same for the
+  ## duration of other calls. A plain value was copied when the call began.
+  let call = forIterCall(c, iter)
+  if cursorIsNil(call): return
+  var arg = sub(call)
+  var fnType = skipProcTypeToParams(getType(c.typeCache, arg))
+  if not fnType.isParamsTag: return
+  var pragmas = fnType
+  skip pragmas # params
+  skip pragmas # return type
+  # a coroutine owns its parameters: it runs on copies
+  if hasPragma(pragmas, ClosureP) or hasPragma(pragmas, PassiveP): return
+  var byRefFirst = firstParamPassedByRef(fnType)
+  fnType = sub(fnType)
+  skip arg # the callee
+  while arg.hasMore and fnType.hasMore:
+    let param = takeLocal(fnType, SkipFinalParRi)
+    if param.typ.typeKind notin {MutT, OutT, TypedescT, StaticT} and
+        arg.exprKind != HaddrX and passedByPointer(c, param, byRefFirst):
+      borrowForArg c, arg, borrower
+    byRefFirst = false
+    skip arg
 
 proc declareForVars(c: var FirContext; vars: Cursor; firstArg: Cursor;
                     binders: var seq[SymId]) =
@@ -6476,16 +6523,7 @@ proc declareForVars(c: var FirContext; vars: Cursor; firstArg: Cursor;
     c.forBinders.incl name
     binders.add name
     if local.typ.typeKind in {MutT, LentT} and not cursorIsNil(firstArg):
-      let mode = borrowMode(c, firstArg)
-      if mode != HasAddr and throughPointer(c, firstArg, {RefT}):
-        # The borrow would be keyed to this location, but an alias of the `ref`
-        # mutates it under another one that does not overlap it:
-        # `for x in r.s: r2.s.add x` reallocates what the loop reads from.
-        buildErr c, firstArg.info, "cannot iterate over a location reached " &
-          "through a `ref`: an alias of the `ref` could mutate it during the " &
-          "loop; iterate by index, or over `uncheckedBorrow(...)` to take that risk"
-      elif mode.isTracked:
-        c.p.flow.borrows.incl BorrowInfo(borrower: name, loc: firstArg, info: firstArg.info)
+      borrowForArg c, firstArg, name
 
 proc traverseFor(c: var FirContext; n: var Cursor) =
   ## `(for iterCall vars body)`. The iterator's `.ensures` about the loop
@@ -6493,6 +6531,7 @@ proc traverseFor(c: var FirContext; n: var Cursor) =
   ## (`finalir.forRangeAssumes`); the call itself is analysed like any other.
   var call = freshCall()
   n.into: # for tag
+    let iterStart = n
     let firstArg = forIterFirstArg(c, n)
     # the iterator resumes before every iteration
     var iterNamed: seq[SymId] = @[]
@@ -6504,7 +6543,11 @@ proc traverseFor(c: var FirContext; n: var Cursor) =
       isBarrierCall(c.typeCache, iter, c.p.aliasInits, iterNamed)
     traverseExpr c, n, call
     var binders: seq[SymId] = @[]
+    let errs = c.errors.len
     declareForVars c, n, firstArg, binders
+    # one diagnostic per loop
+    if binders.len > 0 and c.errors.len == errs:
+      borrowForArgs c, iterStart, binders[0]
     skip n # the loop variables
     let liveBefore = c.p.tr.live
     analyseLoopBody c, n, iterBarrier, iterNamed
@@ -7208,9 +7251,11 @@ proc traverseStmt(c: var FirContext; n: var Cursor; call: var CallContext) =
         if s != NoSymId: dying.add s
         skip m
       var escaping: seq[BorrowInfo] = @[]
-      for b in c.p.flow.borrows:
+      let borrows = move c.p.flow.borrows # moved out: `c` is passed alongside
+      for b in borrows:
         if b.borrower notin dying and locRootSym(c, b.loc) in dying:
           escaping.add b
+      c.p.flow.borrows = borrows
       for b in escaping:
         buildErr c, b.info, "borrow of " & borrowedName(c, locRootSym(c, b.loc)) &
           " escapes its scope; it does not live long enough"

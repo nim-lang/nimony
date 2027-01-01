@@ -2,7 +2,7 @@ import std / [assertions, tables, hashes, sets, syncio]
 include ".." / lib / nifprelude
 include ".." / lib / compat2
 import hexer_context, passes
-import ".." / nimony / [nimony_model, programs, decls, typenav, builtintypes]
+import ".." / nimony / [nimony_model, programs, decls, typenav, builtintypes, typeprops]
 import ".." / finalir / finalir_model
 import duplifier, lifter, closuretypes
 
@@ -188,8 +188,7 @@ proc transformStmt(e: var EContext; dest: var TokenBuf; c: var Cursor)
 proc transformForFir(e: var EContext; dest: var TokenBuf; c: var Cursor)
 
 proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor;
-                   relations: var Table[SymId, SymId]; byAddr: HashSet[SymId];
-                   substs: Table[SymId, Cursor]) =
+                   relations: var Table[SymId, SymId]; byAddr: HashSet[SymId]) =
   case c.kind
   of DotToken:
     dest.addSubtree c
@@ -205,7 +204,7 @@ proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor;
         dest.addSymDef(newName, c.info)
         inc c
         while c.hasMore:
-          replaceSymbol(e, dest, c, relations, byAddr, substs)
+          replaceSymbol(e, dest, c, relations, byAddr)
     of PragmasS:
       # Pragma lists declare no locals to rename, so copy them verbatim instead
       # of descending. This also keeps us from treating a `(cursor)` *pragma* as
@@ -230,21 +229,19 @@ proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor;
         takeInto dest, c:
           dest.takeTree c
           while c.hasMore:
-            replaceSymbol(e, dest, c, relations, byAddr, substs)
+            replaceSymbol(e, dest, c, relations, byAddr)
       elif c.exprKind in {DotX, DdotX}:
         takeInto dest, c:
-          replaceSymbol(e, dest, c, relations, byAddr, substs)
+          replaceSymbol(e, dest, c, relations, byAddr)
           while c.hasMore:
             dest.takeTree c
       else:
         takeInto dest, c:
           while c.hasMore:
-            replaceSymbol(e, dest, c, relations, byAddr, substs)
+            replaceSymbol(e, dest, c, relations, byAddr)
   of Symbol:
     let s = c.symId
-    if substs.hasKey(s):
-      dest.addSubtree substs.getOrQuit(s)
-    elif relations.hasKey(s):
+    if relations.hasKey(s):
       let r = relations.getOrQuit(s)
       if r in byAddr:
         dest.copyIntoKind HderefX, c.info:
@@ -430,13 +427,6 @@ const NestedRoutines = {ProcS, FuncS, IteratorS, ConverterS, MethodS}
   ## Routines declared inside a copied body: each copy of the body gets its
   ## own, and their uses of the body's renamed locals are renamed with it.
 
-proc noteBorrowTemp(e: var EContext; decl: Cursor; name: SymId) =
-  ## Records in `e.borrowTemps` that the local `decl`, emitted as `name`, is a
-  ## temp xelim hoisted a `var`/`lent` call into.
-  let local = asLocal(decl)
-  if local.typ.typeKind in {MutT, LentT} and hasPragma(local.pragmas, InlineP):
-    e.borrowTemps.incl name
-
 proc collectDefs(e: var EContext; n: Cursor; mapping: var Table[SymId, SymId]) =
   ## A fresh name for every local and label `n` declares. Labels have to be
   ## known up front: a `jmp` comes before its `lab`. A nested routine gets a
@@ -454,9 +444,7 @@ proc collectDefs(e: var EContext; n: Cursor; mapping: var Table[SymId, SymId]) =
     if n.stmtKind in {VarS, LetS, CursorS, PatternvarS, ResultS, LabS}:
       let d = n.childCursor
       if d.kind == SymbolDef:
-        let fresh = pool.symId("`ii." & $e.getTmpId)
-        mapping[d.symId] = fresh
-        if n.stmtKind != LabS: noteBorrowTemp(e, n, fresh)
+        mapping[d.symId] = pool.symId("`ii." & $e.getTmpId)
     var it = sub(n)   # peek only, never left
     while it.hasMore:
       collectDefs(e, it, mapping)
@@ -700,60 +688,28 @@ proc emitCoroForFir(e: var EContext; dest: var TokenBuf; forStmt: ForStmt) =
   emitForBody(e, dest, forStmt.body, noMapping, prefix)
   dest.addParRi() # close corofor
 
-proc isLocation(n: Cursor): bool =
-  ## A variable or a path into one: something `haddr` can take.
+proc borrowsFirstArg(yieldType: Cursor): bool =
+  ## Does what the iterator yields point into its first argument?
+  result = yieldType.typeKind in {MutT, LentT}
+  if yieldType.typeKind == TupleT:
+    var t = sub(yieldType) # peek only, never left
+    while t.hasMore:
+      if getTupleFieldType(t).typeKind in {MutT, LentT}: return true
+      skip t
+
+proc canHaddr(n: Cursor): bool =
+  ## A variable or a path into one.
   var n = n
-  while true:
-    if n.kind == Symbol: return true
-    if n.kind != TagLit: return false
-    let k = n.exprKind
-    if k in {DotX, TupatX, ArratX, AtX}:
-      inc n
-    else:
-      return k in {DdotX, HderefX, DerefX, PatX}
-
-proc isSimpleLocation(e: EContext; n: Cursor): bool =
-  ## A variable, or a field, tuple element or constant index of one, possibly
-  ## behind a dereference: cheap to evaluate again, and evaluating it again
-  ## names the same location unless the loop body changes it. A hoisted
-  ## `s[0]` is not: its temp holds an address that was computed once.
-  var n = n
-  while true:
-    if n.kind == Symbol: return n.symId notin e.borrowTemps
-    if n.kind != TagLit: return false
-    let k = n.exprKind
-    if k notin {DotX, DdotX, TupatX, ArratX, AtX, HderefX, DerefX}: return false
-    let isIndex = k in {TupatX, ArratX, AtX}
-    var arg = n.childCursor
-    skip arg # the operand
-    while arg.hasMore:
-      if arg.kind == TagLit or (isIndex and arg.kind == Symbol): return false
-      skip arg
-    inc n
-
-proc bindsToLocation(typ, arg: Cursor): bool =
-  ## Is the argument `arg` a location the caller's code can change during the
-  ## loop? A `var` or `sink` parameter is already bound as it must be.
-  result = typ.typeKind notin {MutT, OutT, LentT, SinkT, TypedescT, StaticT} and
-    isLocation(arg)
-
-proc borrowsFirstArg(e: var EContext; vars: Cursor): bool =
-  ## Does a loop variable point into the iterator's first argument? Contract
-  ## analysis then keeps that argument borrowed for the whole loop
-  ## (`contracts_fir.declareForVars`), so its address stays valid.
-  result = false
-  var vars = vars
-  if vars.substructureKind in {UnpackflatU, UnpacktupU}:
-    vars = sub(vars) # peek only, never left
-    while vars.hasMore:
-      if borrowsFirstArg(e, vars): return true
-      skip vars
-  elif isLocal(vars.symKind):
-    result = asLocal(vars).typ.typeKind in {MutT, LentT}
+  while n.kind == TagLit and n.exprKind in {DotX, TupatX, ArratX, AtX}: inc n
+  result = n.kind == Symbol or
+    (n.kind == TagLit and n.exprKind in {DdotX, HderefX, DerefX, PatX})
 
 proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
                           iter, iterDecl: Cursor; exit: var IterExit) =
-  ## `iter` is at the callee of the iterator call.
+  ## `iter` is at the callee of the iterator call. Its arguments are evaluated
+  ## here, once, like those of any call. A bitwise copy is enough: what shares
+  ## the caller's storage stays borrowed until the loop ends
+  ## (`contracts_fir.borrowForArgs`).
   var iter = iter
   let routine = asRoutine(iterDecl, SkipInclBody)
   var w = createTokenBuf(64)
@@ -763,12 +719,10 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
   inc iter # name
   var relationsMap = initTable[SymId, SymId]()
   var byAddr = initHashSet[SymId]()
-  var substs = initTable[SymId, Cursor]()
+  let borrowsFirst = borrowsFirstArg(routine.retType)
+  var isFirst = true
   var paramCount = 0
-  var argIndex = 0
   while params.hasMore:
-    let isFirst = argIndex == 0
-    inc argIndex
     let param = asLocal(params)
     var typ = param.typ
     let name = param.name
@@ -779,17 +733,12 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
       skip iter
       skip params
       continue
-    if bindsToLocation(typ, iter) and isSimpleLocation(e, iter):
-      # The parameter stands for the caller's location (see below); a simple
-      # one is written out at every use instead of through a pointer.
-      substs[name.symId] = iter
-      skip iter
-      skip params
-      continue
     let newName = pool.symId("`lf." & $e.instId)
     inc e.instId
-    if bindsToLocation(typ, iter) and isFirst and borrowsFirstArg(e, forStmt.vars):
-      # Bound like a `var` parameter: a `var` loop variable writes through it.
+    if isFirst and borrowsFirst and canHaddr(iter) and
+        typ.typeKind notin {MutT, OutT, LentT, SinkT} and not isViewType(typ):
+      # The loop variable points into the argument itself, not into a copy. A
+      # copied view still points to the same elements.
       w.addParLe CursorS, name.info
       w.addSymDef(newName, name.info)
       w.addDotToken()
@@ -801,17 +750,14 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
       w.addParRi()
       byAddr.incl newName
     else:
-      # An element like `s[k]` is a value of its own, copied and destroyed
-      # like any other local: its address dangles once the loop body grows `s`
-      # (#3821), and a bitwise copy once it replaces `s[k]` (#3425).
       createDecl(e, w, newName, typ, iter, name.info,
-                 if bindsToLocation(typ, iter) or constructsValue(iter): VarS else: CursorS,
-                 needsAddr=false)
+                 if constructsValue(iter): VarS else: CursorS, needsAddr=false)
     relationsMap[name.symId] = newName
+    isFirst = false
     inc paramCount
     skip params
   var body = routine.body
-  replaceSymbol(e, w, body, relationsMap, byAddr, substs)
+  replaceSymbol(e, w, body, relationsMap, byAddr)
   w.addParRi()
 
   # Fresh names for what the body declares, but not for the parameter
@@ -926,7 +872,6 @@ proc transformStmt(e: var EContext; dest: var TokenBuf; c: var Cursor) =
       # We transform `var x {.cursor.} = y` into `cursor x = y` here because
       # this is the first step of the backend pipeline.
       let before = dest.len
-      noteBorrowTemp(e, c, c.childCursor.symId)
       var hasCursorPragma = false
       takeInto dest, c:
         for i in 0..<LocalValuePos:

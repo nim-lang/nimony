@@ -9,7 +9,7 @@ iterator twice(s: seq[int]): int =
 
 proc viaIterator =
   var s = @[7, 8, 9]
-  for x in twice(s):
+  for x in twice(uncheckedBorrow(s)): # `twice` copies `s` before it yields
     s = @[1, 2, 3]
     if x != 7: quit "wrong"
   echo "ok"
