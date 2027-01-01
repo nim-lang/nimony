@@ -7,8 +7,8 @@
 #    distribution, for details about the copyright.
 #
 
-## Replaces element-wise zero-fill loops with one `zeroMemIns` intrinsic and puts
-## a `copyMemIns` in front of element-wise copy loops (nimony#2350). Both are
+## Replaces element-wise zero-fill loops with one `zeroMemIns` intrinsic and
+## element-wise copy loops with a `copyMemIns` (nimony#2350). Both are
 ## `(instr …)` applications of declarations this pass adds to the module
 ## (`addMemIntrinsicDecl`): an intrinsic has no body, so unlike a call to
 ## `c_memset` there is no definition DCE (which ran before us) could have
@@ -73,15 +73,19 @@
 ## bases, and one more thing: `memcpy` is only a forward element loop when the
 ## two ranges do not overlap. Two different local arrays whose addresses are
 ## never taken cannot (nor can such an array and anything behind a pointer); the
-## loop is then replaced like a fill. Otherwise the copy goes in front of the
-## untouched loop, guarded by a runtime test that the byte ranges are disjoint:
+## loop is then replaced like a fill. Otherwise a runtime test that the byte
+## ranges are disjoint chooses between the copy and the loop:
 ##
-##   (ite (and (lt IV HI) DISJOINT)
-##     (stmts (instr copyMemIns (haddr D[IV]) S[IV] N) (asgn IV HI)) .)
-##   (ite (lt IV HI) …)                   ; finds IV == HI and skips the loop
+##   (ite (lt IV HI)
+##     (stmts (ite DISJOINT
+##       (stmts (instr copyMemIns (haddr D[IV]) S[IV] N) (asgn IV HI))
+##       (stmts (loop …))))
+##     .)
 ##
-## so an overlapping copy still runs the loop it always ran, and no label in
-## that loop is ever duplicated.
+## so an overlapping copy still runs the loop it always ran. The loop is moved,
+## not copied: no label in it is ever duplicated. As the other arm of that test
+## it is no guarded loop of its own, so the vectorizer does not put a second
+## fast path for disjoint ranges, one that could never run, in front of it.
 
 import std / [tables, sets, assertions]
 import ".." / ".." / "lib" / nifcoreparse   # re-exports nifcore
@@ -112,8 +116,7 @@ type
 
   MemSite = object
     pos: int                         ## the loop / the store
-    start: int                       ## what replaces it, or goes before it
-    insert: bool                     ## a guarded fast path in front of the loop
+    start: int                       ## what replaces it
 
   MemOpts* = object
     ## What the target allows. The driver fills it from the command line.
@@ -467,14 +470,9 @@ proc matchLoop(s: var MemScan; w: Cursor; lm: var LoopMatch): bool =
   ## local whose address is never taken, and whose body, past labels nobody
   ## jumps to, is one element store: everything a fill and a copy have in
   ## common.
-  ##
-  ## The guard must test the counter itself, not the entry value copy
-  ## propagation can substitute into it: a copy leaves the loop behind its
-  ## fast path and relies on that test finding the counter at its final value.
   lm.loop = detectGuardedLoop(w)
   result = lm.loop.kind in {CountUp, CountUpExclusive} and lm.loop.isUnitStep and
-    s.safeLocal(lm.loop.counterSym) and
-    subtreeEqual(lm.loop.guard.childCursor, lm.loop.cond)
+    s.safeLocal(lm.loop.counterSym)
   if result:
     lm.iv = lm.loop.counterSym
     var stores = 0
@@ -627,25 +625,29 @@ proc emitReplacement(b: var TokenBuf; lm: LoopMatch; name: string; isCopy: bool;
   ##
   ##   (ite COND (stmts MEMSTMT (asgn IV FINAL)) .)
   ##
-  ## With `guardDisjoint` the condition also demands that the two ranges do
-  ## not overlap, and the original loop stays behind it: on the fast path its
-  ## guard finds `IV` already at its final value and skips it, otherwise it
-  ## runs as it always did. Leaving it in place rather than copying it into
-  ## an `else` keeps every label in it defined exactly once.
+  ## With `guardDisjoint` that happens only when the two ranges do not overlap;
+  ## otherwise the original loop runs, moved into the other arm:
+  ##
+  ##   (ite COND (stmts (ite DISJOINT
+  ##     (stmts MEMSTMT (asgn IV FINAL)) (stmts (loop …)))) .)
   b.openTag TagId(IteS)
+  b.addSubtree lm.loop.cond
+  b.openTag TagId(StmtsS)
   if guardDisjoint:
-    b.openTag TagId(AndC)
-    b.addSubtree lm.loop.cond
+    b.openTag TagId(IteS)
     b.openTag TagId(OrC)
     emitEndsBefore(b, lm, lm.lhs, lm.value)
     emitEndsBefore(b, lm, lm.value, lm.lhs)
     b.closeTag()
-    b.closeTag()
-  else:
-    b.addSubtree lm.loop.cond
-  b.openTag TagId(StmtsS)
+    b.openTag TagId(StmtsS)
   emitMemStmt(b, lm, name, isCopy)
   emitFinalIv(b, lm)
+  if guardDisjoint:
+    b.closeTag()                              # the copy's arm
+    b.openTag TagId(StmtsS)
+    b.addSubtree lm.loop.loop
+    b.closeTag()
+    b.closeTag()                              # the inner `ite`
   b.closeTag()
   b.addDotToken()
   b.closeTag()
@@ -654,8 +656,7 @@ proc tryLoop(s: var MemScan; w: Cursor) =
   ## Match the rotated loop `w`, `(ite COND (stmts (loop …)) .)`, and, when it
   ## is a fill or a copy, build its replacement. A copy is `D[IV] = S[IV]` (the
   ## assignment says the element types agree); unless its two ranges are
-  ## disjoint by construction, it becomes a guarded fast path in front of the
-  ## loop.
+  ## disjoint by construction, a runtime test chooses between it and the loop.
   var lm = LoopMatch()
   if matchLoop(s, w, lm):
     let stored = leavesOf(s.m, lm.elemType)
@@ -670,7 +671,7 @@ proc tryLoop(s: var MemScan; w: Cursor) =
       s.used.incl op
       let start = s.scratch.len
       emitReplacement(s.scratch, lm, memIntrinsicName(op, s.suffix), isCopy, guarded)
-      s.sites.add MemSite(pos: s.posOf(w), start: start, insert: guarded)
+      s.sites.add MemSite(pos: s.posOf(w), start: start)
 
 # ---- adjacent field stores ------------------------------------------------
 #
@@ -895,11 +896,11 @@ proc mergeRun(s: var MemScan; base: Cursor; run: seq[StoreEntry];
         if run[m].pos < run[first].pos: first = m
       let start = s.scratch.len
       emitMerged(s.scratch, e, width, value)
-      s.sites.add MemSite(pos: run[first].pos, start: start, insert: false)
+      s.sites.add MemSite(pos: run[first].pos, start: start)
       for m in members:
         merged[m] = true
         if m != first:
-          s.sites.add MemSite(pos: run[m].pos, start: s.scratch.len, insert: false)
+          s.sites.add MemSite(pos: run[m].pos, start: s.scratch.len)
           s.scratch.addDotToken()             # the store goes; a hole is no statement
       break
 
@@ -1027,9 +1028,9 @@ proc addMemIntrinsicDecl*(dest: var TokenBuf; suffix: string; op: IntrinsicOp) =
 proc runMemIdioms*(buf: var TokenBuf; m: ptr MainModule; params: Cursor;
                    opts: MemOpts; suffix: string;
                    used: var set[IntrinsicOp]): int =
-  ## Replace every zero-fill loop in the body with a `zeroMemIns` and put a `copyMemIns` in
-  ## front of every copy loop; returns how many. `used` collects the rows the
-  ## module then needs declarations for (`addMemIntrinsicDecl`).
+  ## Replace every zero-fill loop in the body with a `zeroMemIns` and every
+  ## copy loop with a `copyMemIns`; returns how many. `used` collects the rows
+  ## the module then needs declarations for (`addMemIntrinsicDecl`).
   ## `m` must have the proc's scope open with its params registered.
   result = 0
   if m == nil: return
@@ -1046,8 +1047,7 @@ proc runMemIdioms*(buf: var TokenBuf; m: ptr MainModule; params: Cursor;
   if s.sites.len > 0:
     var patch = initPatchset(addr buf)
     for site in s.sites:
-      if site.insert: patch.addInsert(site.pos, cursorAt(s.scratch, site.start))
-      else: patch.addSubst(site.pos, cursorAt(s.scratch, site.start))
+      patch.addSubst(site.pos, cursorAt(s.scratch, site.start))
     var nb = patch.apply()
     buf = ensureMove(nb)
     result = s.sites.len
