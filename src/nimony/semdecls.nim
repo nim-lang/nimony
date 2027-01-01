@@ -601,6 +601,16 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
       c.buildErr dest, pragmasInfo, "an importc/exportc variable must be global: " &
         "declare it at module level or as a `let` with `{.global.}`"
       dest.addParRi()
+    elif kind in {VarY, LetY} and c.g.config.isDefined("nimNativeBackend") and
+        c.routine.kind notin {TemplateY, MacroY} and
+        {ImportcP, HeaderP} <= crucial.flags and
+        {ExportcP, ThreadvarP} * crucial.flags == {}:
+      # arkham reads no C header: the variable would be a zeroed slot of its own
+      dest.shrink beforePragmas
+      dest.addParLe PragmasU, pragmasInfo
+      c.buildErr dest, pragmasInfo, "an `importc` variable from a C header is not supported " &
+        "by the native backend; declare the value in Nim or read it through a C helper"
+      dest.addParRi()
     if crucial.magic.len > 0:
       exportMarkerBecomesNifTag c, dest, beforeExportMarker, crucial
     let routineGlobal = isRoutineGlobal(c, kind, crucial)

@@ -1,0 +1,1 @@
+timportcvar.nim(2, 13) Error: an `importc` variable from a C header is not supported by the native backend; declare the value in Nim or read it through a C helper
