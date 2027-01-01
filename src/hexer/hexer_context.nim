@@ -52,6 +52,8 @@ type
     localDeclCounters*: int
     activeChecks*: set[CheckMode]
     liftingCtx*: ref LiftingCtx
+    borrowTemps*: HashSet[SymId] ## the `var`/`lent` temps xelim hoisted a call
+                          ## into: `s[0]` is the pointer such a temp holds
     importedModuleSuffixes*: seq[string]
     initBody*: TokenBuf
 

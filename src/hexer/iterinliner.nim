@@ -430,6 +430,13 @@ const NestedRoutines = {ProcS, FuncS, IteratorS, ConverterS, MethodS}
   ## Routines declared inside a copied body: each copy of the body gets its
   ## own, and their uses of the body's renamed locals are renamed with it.
 
+proc noteBorrowTemp(e: var EContext; decl: Cursor; name: SymId) =
+  ## Records in `e.borrowTemps` that the local `decl`, emitted as `name`, is a
+  ## temp xelim hoisted a `var`/`lent` call into.
+  let local = asLocal(decl)
+  if local.typ.typeKind in {MutT, LentT} and hasPragma(local.pragmas, InlineP):
+    e.borrowTemps.incl name
+
 proc collectDefs(e: var EContext; n: Cursor; mapping: var Table[SymId, SymId]) =
   ## A fresh name for every local and label `n` declares. Labels have to be
   ## known up front: a `jmp` comes before its `lab`. A nested routine gets a
@@ -447,7 +454,9 @@ proc collectDefs(e: var EContext; n: Cursor; mapping: var Table[SymId, SymId]) =
     if n.stmtKind in {VarS, LetS, CursorS, PatternvarS, ResultS, LabS}:
       let d = n.childCursor
       if d.kind == SymbolDef:
-        mapping[d.symId] = pool.symId("`ii." & $e.getTmpId)
+        let fresh = pool.symId("`ii." & $e.getTmpId)
+        mapping[d.symId] = fresh
+        if n.stmtKind != LabS: noteBorrowTemp(e, n, fresh)
     var it = sub(n)   # peek only, never left
     while it.hasMore:
       collectDefs(e, it, mapping)
@@ -703,13 +712,14 @@ proc isLocation(n: Cursor): bool =
     else:
       return k in {DdotX, HderefX, DerefX, PatX}
 
-proc isSimpleLocation(n: Cursor): bool =
+proc isSimpleLocation(e: EContext; n: Cursor): bool =
   ## A variable, or a field, tuple element or constant index of one, possibly
   ## behind a dereference: cheap to evaluate again, and evaluating it again
-  ## names the same location unless the loop body changes it.
+  ## names the same location unless the loop body changes it. A hoisted
+  ## `s[0]` is not: its temp holds an address that was computed once.
   var n = n
   while true:
-    if n.kind == Symbol: return true
+    if n.kind == Symbol: return n.symId notin e.borrowTemps
     if n.kind != TagLit: return false
     let k = n.exprKind
     if k notin {DotX, DdotX, TupatX, ArratX, AtX, HderefX, DerefX}: return false
@@ -727,6 +737,11 @@ proc bindsByAddr(typ, arg: Cursor): bool =
   ## `var` or `sink` parameter is already bound as it must be.
   result = typ.typeKind notin {MutT, OutT, LentT, SinkT, TypedescT, StaticT} and
     isLocation(arg)
+
+proc copyIsIndependent(e: var EContext; typ: Cursor): bool =
+  ## Does a bitwise copy of a `typ` stay valid whatever happens to the
+  ## original? An `UncheckedArray` has no size and cannot be copied.
+  result = typ.typeKind != UarrayT and not hasDestroyHook(e.liftingCtx[], typ)
 
 proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
                           iter, iterDecl: Cursor; exit: var IterExit) =
@@ -753,7 +768,7 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
       skip iter
       skip params
       continue
-    if bindsByAddr(typ, iter) and isSimpleLocation(iter):
+    if bindsByAddr(typ, iter) and isSimpleLocation(e, iter):
       # The parameter stands for the caller's location (see below); a simple
       # one is written out at every use instead of through a pointer.
       substs[name.symId] = iter
@@ -762,7 +777,12 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
       continue
     let newName = pool.symId("`lf." & $e.instId)
     inc e.instId
-    if bindsByAddr(typ, iter):
+    let byLocation = bindsByAddr(typ, iter)
+    if byLocation and copyIsIndependent(e, typ):
+      # An element like `s[0]`: its address dangles once the loop body grows
+      # `s` (#3821), and the value owns nothing the body could free.
+      createDecl(e, w, newName, typ, iter, name.info, VarS, needsAddr=false)
+    elif byLocation:
       # The parameter names the caller's location, not a bitwise copy of it:
       # a copy would keep the old buffer after the loop body replaced it, and
       # the iterator would read freed memory (#3425). Bound like a `var`
@@ -900,6 +920,7 @@ proc transformStmt(e: var EContext; dest: var TokenBuf; c: var Cursor) =
       # We transform `var x {.cursor.} = y` into `cursor x = y` here because
       # this is the first step of the backend pipeline.
       let before = dest.len
+      noteBorrowTemp(e, c, c.childCursor.symId)
       var hasCursorPragma = false
       takeInto dest, c:
         for i in 0..<LocalValuePos:
