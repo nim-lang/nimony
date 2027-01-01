@@ -49,6 +49,9 @@ type
     CtzPinnedOp                  ## Zbb `ctz`: the one count-trailing-zeros
                                  ## spelling that is a single instruction.
     CpopOp                       ## Zbb `cpop`: population count, one instruction.
+    VpopcntOp                    ## A64 `vpopcnt`: AdvSIMD byte-count + reduce,
+                                 ## staged through the float bridge (the emitter drops
+                                 ## to SWAR when the bridge is busy).
     # ── flags. Two shapes: an instruction that defines flags and returns
     #    nothing, and a zero-operand `bool` that reads one. There is no flag
     #    type and no flag variable — see `doc/intrinsics.md` §6.
@@ -493,7 +496,7 @@ const
   IntrinsicNames*: array[IntrinsicOp, string] = [
     "",
     "bsf", "bsr", "popcnt", "bswap", "rol", "ror", "clz", "rbit", "rev",
-    "ctz", "cpop",
+    "ctz", "cpop", "vpopcnt",
     "cmp", "test",
     # nifasm's own condition tags, verbatim — `of` and `no` included. They were
     # once `ovf`/`novf` because the pragma argument was an identifier, and a Nim keyword
@@ -720,6 +723,9 @@ const
     IntrinsicRow(cls: icPinned, targets: {Rv32}, exts: {ceZbb}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,          # vpopcnt
+                 params: Un, roles: AllIn, ret: ptAnyIntW,
+                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 
     # ── flags ──────────────────────────────────────────────────────────────
     # `cmp`/`test` compute nothing and return nothing: their whole output is in

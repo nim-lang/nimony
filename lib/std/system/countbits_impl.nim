@@ -50,6 +50,8 @@ when defined(nimNativeBackend) and defined(amd64):
     func popcntIns(x: uint32): uint32 {.instruction: "popcnt".}
     func popcntIns(x: uint64): uint64 {.instruction: "popcnt".}
 when defined(nimNativeBackend) and defined(arm64):
+  func vpopcntIns(x: uint32): uint32 {.instruction: "vpopcnt".}
+  func vpopcntIns(x: uint64): uint64 {.instruction: "vpopcnt".}
   func clzIns(x: uint32): uint32 {.instruction: "clz".}
   func clzIns(x: uint64): uint64 {.instruction: "clz".}
   func rbitIns(x: uint32): uint32 {.instruction: "rbit".}
@@ -121,23 +123,44 @@ func bitCtz64*(x: uint64): int32 =
     if lo != 0: bitCtz32(lo)
     else: 32'i32 + bitCtz32(uint32(x shr 32))
 
+func popcountSw32(x: uint32): int =
+  ## The generic SWAR sequence, scheduled in place (the shape the old
+  ## emitter produced) rather than through the counting template. The
+  ## final mask's parentheses are load-bearing: `and` binds looser than
+  ## `+` here, exactly as in `countBitsImpl` above.
+  var v = x
+  v -= (v shr 1) and 0x55555555'u32
+  v = (v and 0x33333333'u32) + ((v shr 2) and 0x33333333'u32)
+  result = ((((v + (v shr 4) and 0xF0F0F0F'u32) * 0x01010101'u32) shr 24)).int
+
+func popcountSw64(x: uint64): int =
+  var v = x
+  v -= (v shr 1) and 0x5555555555555555'u64
+  v = (v and 0x3333333333333333'u64) + ((v shr 2) and 0x3333333333333333'u64)
+  v = (v + (v shr 4) and 0x0F0F0F0F0F0F0F0F'u64)
+  result = (((v * 0x0101010101010101'u64) shr 56)).int
+
 func bitPopcount32*(x: uint32): int =
   ## Set bits of `x`, on the native backend's fast path where there is one.
   when defined(nimNativeBackend) and defined(amd64) and defined(popcnt):
     popcntIns(x).int
+  elif defined(nimNativeBackend) and defined(arm64):
+    vpopcntIns(x).int
   elif defined(nimNativeBackend) and defined(riscv32) and defined(zbb):
     cpopIns(x).int
   else:
-    countBitsImpl(x).int
+    popcountSw32(x)
 
 func bitPopcount64*(x: uint64): int =
   ## Set bits of `x`, on the native backend's fast path where there is one.
   when defined(nimNativeBackend) and defined(amd64) and defined(popcnt):
     popcntIns(x).int
+  elif defined(nimNativeBackend) and defined(arm64):
+    vpopcntIns(x).int
   elif defined(nimNativeBackend) and defined(riscv32) and defined(zbb):
     (cpopIns(uint32(x)) + cpopIns(uint32(x shr 32))).int
   else:
-    countBitsImpl(x).int
+    popcountSw64(x)
 
 func bitBswap16*(x: uint16): uint16 =
   (x shl 8) or (x shr 8)

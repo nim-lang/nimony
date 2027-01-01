@@ -4741,6 +4741,14 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
     g.ab.tree CtzRv: (g.emReg res.r; g.emReg src)
   of CpopOp:
     g.ab.tree CpopRv: (g.emReg res.r; g.emReg src)
+  of VpopcntOp:
+    if not g.rb.isBoundFTmp(g.md.floatBridgeReg):
+      g.emitPopcountNeon(res.r, src, bits, g.md.floatBridgeReg)
+    else:
+      let scratch = g.takeWideRegs(2, "a popcount")
+      if res.r != src: g.movReg(res.r, src)
+      g.emitPopcountSw(res.r, scratch[0], scratch[1], bits)
+      g.dropWideRegs(scratch)
   of RevOp:
     if g.md.arch in {Rv32, ThumbM}:
       # The `exts` guard above refused `rev` on RV32 without Zbb.
