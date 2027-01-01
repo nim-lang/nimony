@@ -230,41 +230,6 @@ proc ensureFAccum*(g: var CodeGen; resF: FReg; loc: Location; bits: int) =
   of NamedStack: g.emFloatScalarLoad(resF, loc.name, bits)
   else: raiseAssert "arkham a64n: float accumulator source " & $loc.kind
 
-proc emitAtomicInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
-                      argCurs: seq[Cursor]; res: Location) =
-  ## An atomic row's instruction sequence, on operands the ALLOCATOR placed. The
-  ## sequence itself is the CPU's (`a64` / `cortexm` / `rv32`.`emitAtomic`); what
-  ## every CPU shares — the refusal for a target with no scratch triple, and
-  ## releasing the operand temps afterwards — is here.
-  if g.md.atomicScratch[2] == NoReg:
-    # No reserved triple, so there is no lowering to reach — and reaching one
-    # anyway would emit another ISA's exclusives. Refused by NAME here rather than
-    # discovered as a wrong mnemonic in an otherwise valid image.
-    lengError c, "`" & IntrinsicNames[op] & "` has no " & g.md.targetName &
-      " lowering — this target reserves no atomic scratch triple, so its " &
-      "load-reserved/store-conditional loop cannot be built; guard the call " &
-      "with a `when`"
-  # A different instruction set per CPU, not a different width: ARMv7-M has
-  # `ldrex`/`strex` and an explicit `dmb` where AArch64 has `ldaxr`/`stlxr`, and
-  # RV32's `lr.w`/`sc.w` carry their ordering themselves.
-  case g.md.arch
-  of A64: a64.emitAtomic(g, c, op, argCurs, res)
-  of ThumbM: cortexm.emitAtomic(g, c, op, argCurs, res)
-  of Rv32: rv32.emitAtomic(g, c, op, argCurs, res)
-  of X64, Avr:
-    raiseAssert "arkham: " & g.md.targetName & " does not reach the load/store atomics"
-  if op in {AtomicThreadFenceOp, AtomicSignalFenceOp}:
-    return                 # a fence has no operands, so there is nothing to release
-  # Release the operand temps' nifasm bindings. Ordinarily a volatile temp's binding
-  # dies when the register is rebound for the next value, but an operand that had to
-  # be escalated to a CALLEE-SAVED register (`reserveInstrReg`) may see no such rebind
-  # before the epilogue's `ldp` — which nifasm rejects while the register is still
-  # bound to a name.
-  for i in 0 ..< min(IntrinsicRows[op].evaluatedOperands, argCurs.len):
-    let a = g.plan.planned(g.posOf(argCurs[i]))
-    if a.kind == InReg and a.isTemp and not (res.kind == InReg and a.r == res.r):
-      g.unbindTemp(a.r)
-
 proc emLvalFieldMem*(g: var CodeGen; lhs: Cursor; field: SymId) =
   g.ab.tree MemX:
     g.ab.tree DotX:
@@ -398,7 +363,7 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
       let needsScratch = g.atNeedsScratch(n) or (asBase and g.atIndexIsReg(n))
       n.into:
         var idxPeek = n; skip idxPeek
-        let held = heldBase or subtreeHasCall(idxPeek, g.prog.memIntrinsics)
+        let held = heldBase
         g.emitLvalWalk(n, globBase, isStore, held, asBase = true)  # the indexed base
         if n.kind in {IntLit, UIntLit}: skip n
         else: g.getExpr(n, false, "")
@@ -410,7 +375,7 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
       let needsScratch = g.atNeedsScratch(n) or (asBase and g.atIndexIsReg(n))
       n.into:
         var idxPeek = n; skip idxPeek
-        let held = heldBase or subtreeHasCall(idxPeek, g.prog.memIntrinsics)
+        let held = heldBase
         g.getExpr(n, held, "a pat base held across an index call")   # a clean value base
         if n.kind in {IntLit, UIntLit}: skip n
         else: g.getExpr(n, false, "")

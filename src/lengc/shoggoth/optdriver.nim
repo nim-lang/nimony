@@ -31,8 +31,6 @@ export VecMode                                # the driver flag's type, for shog
 import vmrewriter                              # the DFA rewrite engine (arith.rewrite.nif)
 import tailcalls                              # runTailCalls (the tail-call encoding)
 import coldguards                             # runColdGuards (guard arms to the body's end)
-import memidioms                              # runMemIdioms (zero-fill loops -> zeroMemIns)
-export MemOpts                                # the driver flags' type, for shoggoth.nim
 import ".." / nifmodules                      # MainModule + load (type context for aliasing)
 import ".." / typenav                         # registerParams / scopes
 
@@ -45,7 +43,6 @@ type
     ## What the passes may assume about the machine the module is built for.
     ## `shoggoth opt` fills it from its command line (`--cpu:`, `--vectorize`, ...).
     vecMode*: VecMode         ## the loop vectorizer's rows (128- or 256-bit), or `vecOff`
-    mem*: MemOpts             ## which memory idioms the back end lowers
     scaledIndex*: bool        ## `base + index*size` is one addressing mode, so
                               ## `a[i]` costs no more than `p[]` (see
                               ## `induction_variables`)
@@ -69,7 +66,6 @@ let disabledPasses = block:
   ## one pass; it stays, spelled `vectorize` here as well.
   ##
   ## Names: imi, rewrite, ctorproj, scalarize, copyprop, unswitch, indvars, cse,
-  ## memidioms (the store-merging stage), vectorize, sinkret, tailcall,
   ## coldguards.
   var res = initHashSet[string]()
   for part in getEnv("SHOGGOTH_DISABLE").split(','):
@@ -175,7 +171,7 @@ proc cleanupFixpoint(buf: var TokenBuf; f: var Fixpoint; st: var Stats;
 proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
                   summaries: ptr FunctionSummaryTable; m: ptr MainModule;
                   params: Cursor = default(Cursor); eng: Engine = nil;
-                  target = Target(mem: MemOpts(intrinsics: true));
+                  target = Target();
                   isVoid = false) =
   ## Per-body optimization pipeline. The nifcore passes plug in here as they
   ## are ported.
@@ -200,7 +196,7 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   # loop it leaves behind like any other loop. Vectorization and unswitching are
   # one pass because each decides what the other can do, see `runLoopOpts`.
   # It types the element width of a store such as `dst[i] = v` through
-  # typenav, so it vectorizes only with a type context, like `memidioms`.
+  # typenav, so it vectorizes only with a type context.
   var loops = LoopOpts(vecSuffix: "vec." & suffix, unswitch: passOn("unswitch"),
                        params: params,
                        vecMode: if passOn("vectorize"): target.vecMode else: vecOff)
@@ -225,14 +221,6 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   if passOn("indvars") and runInductionVariables(buf, m, target.scaledIndex, f.iv, target.intBits):
     mutated(f)
     cleanupFixpoint(buf, f, st, summaries, m, params, eng)
-  # `target.mem.mergeWordBytes` enables merging adjacent constant field
-  # stores, native back end only, which wants the inlined, scalarized code.
-  # (The fill/copy loop idioms that rewrote loops to mem rows are gone with
-  # the rows; those operations are Nim loops in `system/memory` now.)
-  if target.mem.mergeWordBytes > 0 and passOn("memidioms"):
-    var late = target.mem
-    late.intrinsics = false
-    discard runMemIdioms(buf, m, params, late, "mem." & suffix)
   # The tail-call encoding runs after everything.
   # `(ret (call …))` deliberately violates the Leng rule that calls are bound and
   # do not nest: it is a directive to the backend ("do the tail call"), not an
@@ -271,7 +259,7 @@ type
 
 proc rebuildTree(dest: var TokenBuf; n: var Cursor; suffix: string; st: var Stats;
                  summaries: ptr FunctionSummaryTable; m: ptr MainModule;
-                 eng: Engine = nil; target = Target(mem: MemOpts(intrinsics: true));
+                 eng: Engine = nil; target = Target();
                  stage = stOptimize) =
   ## Copy the tree/token at `n` into `dest`, replacing each proc body with its
   ## optimized version. `dest` shares `n`'s pool+tags, so `addSubtree` is a
@@ -325,7 +313,7 @@ proc rebuildTree(dest: var TokenBuf; n: var Cursor; suffix: string; st: var Stat
 
 proc optimizeModule*(src: var TokenBuf; suffix: string; st: var Stats;
                      m: ptr MainModule = nil; eng: Engine = nil;
-                     target = Target(mem: MemOpts(intrinsics: true))): TokenBuf =
+                     target = Target()): TokenBuf =
   ## Rebuild the single module-level root tree (`(stmts …)`), optimizing bodies.
   ## `m` is the module type context for the alias pass (nil ⇒ coarse aliasing);
   ## `eng` the structural rewrite engine (nil ⇒ the rewriter stage is skipped);
@@ -359,7 +347,7 @@ proc checkWellFormed(buf: var TokenBuf) =
   while n.hasMore: skip n
 
 proc processFile*(input, output: string; verify = false;
-                  target = Target(mem: MemOpts(intrinsics: true))): Stats =
+                  target = Target()): Stats =
   ## Optimize one NIFC file. Seeds the tag pool so `cursorTagId` aligns with the
   ## master NIFC tag ordinals (`stmtKind`/`takeProcDecl` rely on it).
   let suffix = extractModuleSuffix(input)
@@ -477,7 +465,7 @@ when isMainModule:
     var intrinsics: TokenBuf
     var m = testTypeCtx(b, intrinsics)
     optimizeBody(b, "t", st, nil, addr m, default(Cursor), eng,
-                 Target(vecMode: vecSse, mem: MemOpts(intrinsics: true)))
+                 Target(vecMode: vecSse))
     let got = toString(b)
     doAssert st.vectorized == 1, "loop not vectorized: " & got
   block vectorizer_typed_fills_and_ptr_stores:
@@ -514,8 +502,7 @@ when isMainModule:
     var intrinsics: TokenBuf
     var m = testTypeCtx(b, intrinsics)
     var optimized = optimizeModule(b, "t", st, addr m, nil,
-                                   Target(vecMode: vecSse,
-                                          mem: MemOpts(intrinsics: true)))
+                                   Target(vecMode: vecSse))
     doAssert st.vectorized == 2,
       "expected both loops vectorized, got " & $st.vectorized & ": " &
       toString(optimized)
@@ -533,7 +520,7 @@ when isMainModule:
       var intrinsics = default(TokenBuf)
       var m = testTypeCtx(b, intrinsics)
       var optimized = optimizeModule(b, "t", st, addr m, nil,
-                                     Target(vecMode: mode, mem: MemOpts(intrinsics: true)))
+                                     Target(vecMode: mode))
       got = toString(optimized)
       result = st.vectorized == 1
     const loops = [

@@ -1535,19 +1535,12 @@ proc atomicRegClaims*(op: IntrinsicOp): set[Reg] =
   ## affordable: a compare-exchange has three register operands plus a result, so
   ## reserving a register it never touches would exhaust the pools under pressure.
   ##
-  ##  * `rax` — `cmpxchg`'s comparand is architecturally RAX, so every row that spins
-  ##    on one owns it: the compare-exchange itself, and the and/or/xor retry loops
-  ##    (`genAtomicLoopRmw`), which have no lock-prefixed fetch form.
-  ##  * `r11` — the staging bridge, used as the `work` register by every row that
-  ##    needs one. A load reads straight into its destination and a compare-exchange
-  ##    works out of `rax`, so those two claim no `work` (this is exactly the
-  ##    `needsWork` test below, and the two must stay in step).
+  ##  * `rax` — `cmpxchg`'s comparand is architecturally RAX.
+  ##  * `r11` — the staging bridge `xadd` exchanges through.
   result = default(set[Reg])
-  if op in {AtomicCompareExchangeOp, AtomicFetchAndOp, AtomicFetchOrOp,
-            AtomicFetchXorOp, CmpxchgOp}:
+  if op == CmpxchgOp:
     result.incl RAX
-  if op notin {AtomicLoadOp, AtomicCompareExchangeOp, AtomicThreadFenceOp,
-               AtomicSignalFenceOp, CmpxchgOp}:
+  if op == XaddOp:
     result.incl R11
 
 proc inPlaceIntrinsicX64*(op: IntrinsicOp): bool {.inline.} =
@@ -1566,7 +1559,7 @@ proc emitNullaryIntrinsicX64*(g: var CodeGen; op: IntrinsicOp) =
   ## which is exactly why the two call sites below can take it before any of that
   ## machinery runs.
   case op
-  of CpuRelaxOp, PauseOp:
+  of PauseOp:
     # `pause` is a `rep nop`: architecturally a no-op, so it needs no CPU feature
     # test, and it clobbers nothing — not a register, not a flag, not memory. The
     # register allocator therefore has nothing to hear about this node.
@@ -2160,13 +2153,6 @@ proc instrOperandInPlace*(g: var CodeGen; a: Cursor; avoid: set[Reg]): Location 
   let home = g.plan.locationOfSym(a.symId, cursorToPosition(g.buf[], a))
   if home.kind == InReg and home.r notin avoid:
     result = home
-
-proc atomicValueMayBeImm*(op: IntrinsicOp; i: int): bool {.inline.} =
-  ## May an atomic's operand `i` stay a literal on x86-64? (Port of the
-  ## allocator's `atomicValueMayBeImm`, x64 half.)
-  i == 1 and op in {AtomicStoreOp, AtomicExchangeOp, AtomicFetchAddOp,
-                    AtomicFetchSubOp, AtomicAddFetchOp, AtomicSubFetchOp,
-                    AtomicFetchAndOp, AtomicFetchOrOp, AtomicFetchXorOp}
 
 proc resolveLvalVal*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED: decide (only) where an lvalue-embedded VALUE — a deref'd pointer, a

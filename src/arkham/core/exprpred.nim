@@ -142,7 +142,7 @@ proc fixedRegsClobberedBy*(g: var CodeGen; n: Cursor): set[Reg] =
         stack.add ch
         skip ch
 
-proc subtreeHasCall*(n: Cursor; memCallees: Table[SymId, IntrinsicOp]): bool =
+proc subtreeHasCall*(n: Cursor): bool =
   ## Does this expression subtree contain a CALL? Read-only. An `(at base idx)`
   ## whose INDEX calls — a bounds check, say — evaluates the base FIRST and
   ## reads it back AFTER the call, so the base's scratch must be a callee-saved
@@ -150,12 +150,10 @@ proc subtreeHasCall*(n: Cursor; memCallees: Table[SymId, IntrinsicOp]): bool =
   ## allocator's `subtreeHasCall`.)
   if n.kind != TagLit: return false
   if n.exprKind == CallC: return true
-  # a block-memory row (`zeroMemIns` …): an inline call (see the analyser)
-  if isMemInstr(n, memCallees): return true
   var cc = n
   cc.into:
     while cc.hasMore:
-      if subtreeHasCall(cc, memCallees): return true
+      if subtreeHasCall(cc): return true
       skip cc
   return false
 

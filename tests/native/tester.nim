@@ -778,7 +778,7 @@ const webUnsupported: seq[string] = @[
   #    The web targets have no flags, no register ties and no named machine
   #    instructions, so these cannot lower — and the back end says so by name
   #    rather than emitting something plausible.
-  "a64_vec_instr", "vec128_conv", "x64_vec128_spill", "x64_vec256_spill", "assembler_a64", "assembler_x64", "assembler_calls_x64", "naked_noreturn_x64", "atomic2",
+  "a64_vec_instr", "vec128_conv", "x64_vec128_spill", "x64_vec256_spill", "assembler_a64", "assembler_x64", "assembler_calls_x64", "naked_noreturn_x64",
   "err_flag_outside_asm", "err_flag_value", "err_inout_dest", "err_inout_value",
   "err_naked_alone", "err_naked_callee", "err_naked_stack", "err_nonflag_cond",
   "err_unannotated_local", "err_wrong_param_reg",
@@ -1937,11 +1937,11 @@ proc rv32AsmTests() =
 
 
 const rv32Quarantine = [
-    "assembler_m", "semihost_writec", "interrupt_pendsv", "atomics"]
+    "assembler_m", "semihost_writec", "interrupt_pendsv"]
 
   ## Cortex-M fixtures the RV32 pass does not run, because this directory has its
   ## own version of each: `assembler_rv32`, `semihost_writec_rv32`,
-  ## `interrupt_msip`, `atomics_rv32`. Every one of the four is a test whose
+  ## `interrupt_msip`. Every one of the three is a test whose
   ## content IS the machine — a register name, a breakpoint encoding, a trap
   ## model, an access width — so a shared fixture could only ever have tested one
   ## of the two targets. Argued in tests/native/arkham_rv32/README.md.
@@ -1995,11 +1995,6 @@ const rv32OwnRejections: seq[(string, string)] = @[
   # exactly the moment that entry said to revisit them.
   ("err_interrupt_unknown", "is not an interrupt of this target"),
   ("err_interrupt_dup", "a table word holds one jump"),
-  # The width RV32 cannot do. `lr.w`/`sc.w` are the whole A extension on this XLEN
-  # — no byte, halfword or doubleword form — so the one refusal this target owes
-  # that the others do not is at the OTHER end of the range from Cortex-M's, which
-  # turns away 64 bits for want of `ldrexd`.
-  ("err_atomic_narrow", "no byte, halfword or doubleword form"),
 ]
 
 proc rv32RejectionTests() =
@@ -2851,14 +2846,8 @@ const cortexMUnsupported: seq[string] = @[
   "aggarg",
 
   # ── 64-bit intrinsics ───────────────────────────────────────────────────────
-  # `clz`/`rbit`/`rev` and the atomics at 64 bits: ARMv7-M's are 32-bit, and its
-  # exclusives have no 64-bit form on this core either — there is no `ldrexd`, and
-  # two exclusive pairs over the halves would be two claims rather than one atom,
-  # so a 64-bit cell is refused BY NAME. The 8/16/32-bit atomics are lowered
-  # (`ldrex`/`strex` bracketed by `dmb`): `atomic_subword_cas` runs here, and
-  # `tests/native/arkham_m/atomics` covers every row at 32 bits. The overflow-checked
-  # 64-bit multiply wants `smulh`, which does not exist here.
-  "atomic", "atomic2", "atomic_cas", "atomic_cas_regpressure",
+  # `clz`/`rbit`/`rev` at 64 bits: ARMv7-M's are 32-bit instructions. The
+  # overflow-checked 64-bit multiply wants `smulh`, which does not exist here.
   "intrinsics_x64",
   "mul_overflow", "mul_overflow_pow2",
 
@@ -2869,15 +2858,14 @@ const cortexMUnsupported: seq[string] = @[
   # The list shrank again when the last-resort scratch draw learned which
   # argument registers are actually STAGED (`stagedArgs`): r0–r3 are this
   # target's only volatiles, and outside a call's marshalling window and the
-  # prologue, nothing has a claim on them. `atomic_ptr_cell` runs on that alone.
+  # prologue, nothing has a claim on them.
   #
   # The list SHRANK when the produce bridge (r8) joined the staging set:
   # `at_scratch_deref_base` and `nested_at_read` are address chains that need a
   # third scratch register, and a third was reserved all along — it just was not
   # reachable from the staging draw. What is left is demand of a different KIND —
-  # an ATOMIC's operands, which may not use a bridge at all because the LL/SC loop
-  # owns them, and an aggregate whose two ends are both computed.
-  "aggr_arg_parked_manual", "atomic_cas_operand_home",
+  # an aggregate whose two ends are both computed.
+  "aggr_arg_parked_manual",
 
   # ── WRONG ANSWER, and the second one in this list ───────────────────────────
   # `array2d` used to fail loudly for register pressure. It compiles now, and

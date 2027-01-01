@@ -172,7 +172,6 @@ proc rv32Machine*(extensions: set[CpuExtension] = {}): MachineDesc =
     indirectResultReg: IndirectResultReg,
     produceBridge: ProduceBridge,
     bridgeRegs: @BridgeRegs,
-    atomicScratch: [R29, R30, R8],
       # The LL/SC triple: `old`, `new`/`expected`, and the store STATUS, all held
       # across a retry loop the allocator knows nothing about.
       #

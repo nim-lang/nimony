@@ -35,11 +35,11 @@ and `rv32RejectionTests` checks them by message instead. All four remaining
 quarantine entries are now Cortex-M's telling of a test this directory has its own
 of. **There is no longer an entry standing for a missing feature.**
 
-`assembler_m`, `semihost_writec`, `interrupt_pendsv` and `atomics` pin Cortex-M
-registers, use a Thumb `bkpt`, name a Cortex-M exception, and take a BYTE atomic.
-`assembler_rv32`, `semihost_writec_rv32`, `interrupt_msip` and `atomics_rv32` are
-the same tests in RV32's register file, instruction set, trap model and access
-widths. Each is a test whose content IS the machine, so a shared fixture could
+`assembler_m`, `semihost_writec` and `interrupt_pendsv` pin Cortex-M
+registers, use a Thumb `bkpt`, and name a Cortex-M exception.
+`assembler_rv32`, `semihost_writec_rv32` and `interrupt_msip` are
+the same tests in RV32's register file, instruction set and trap model.
+Each is a test whose content IS the machine, so a shared fixture could
 only ever have tested one of the two targets.
 
 ## The RV32-native positive fixtures
@@ -56,17 +56,16 @@ intrinsic rows say so now, and `armFlagSupported` grew a third arm for it: the
 `{ZfO, NzO}` default was safe but told `cf` it did not exist, which is the wrong
 sentence about a target whose branches ARE comparisons.
 
-`atomics_rv32` is the shared `atomics` fixture with its byte cell removed, and it
-exits 104 on RV32, Cortex-M and linux_arm64 alike — which is the check worth
-having, since the value is a chain of nine atomic results and agreement across
-three lowerings is not something a single target can fake.
+Atomics are defined in Nim now (`lib/std/atomics`, over the pinned
+`lrw`/`scw` rows here), so there is no shared atomics fixture to quarantine:
+the operations are ordinary Nim loops over one-instruction fragments, and
+the fragment rows are what this directory exercises.
 
-The byte is the one thing RV32 cannot do: `lr.w`/`sc.w` are the whole A extension
-at this XLEN, with no byte, halfword or doubleword form. Widening a byte cell to
-the word it sits in would make the access a read-modify-write of its three
-neighbours, which is not the atom that was asked for, so it is refused by name
-(`err_atomic_narrow`). Cortex-M owes the mirror-image refusal at the other end of
-the range, for want of `ldrexd`.
+The byte is still the awkward width on RV32: `lr.w`/`sc.w` are the whole A
+extension at this XLEN, with no byte, halfword or doubleword form. The Nim
+definition CASes the containing word by mask for sub-word cells, which is
+the read-modify-write the old refusal named — spelled in Nim, where it can
+be read, instead of refused in the emitter.
 
 Two decisions worth recording. `(lrw …)`/`(scw …)` are RV32's OWN rows rather
 than a second enum on AArch64's `(ldaxr …)`/`(stlxr …)`: those four are

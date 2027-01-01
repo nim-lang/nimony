@@ -78,7 +78,6 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location)
 proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
                tail = false)
 proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location)
-proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Location)
 proc emitFValue*(g: var CodeGen; c: Cursor; dest: var Location)
 
 proc fregOperand(g: var CodeGen; v: Location; bits: int; what: string;
@@ -570,51 +569,6 @@ proc binFold(g: var CodeGen; op: X64Inst; dest: Reg; loc: Location; opCur: Curso
     g.binMem(op, dest, loc)
   else:
     g.binMemLval(op, dest, opCur)
-
-proc emitMemIntrin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string;
-                    locOps = 0) =
-  ## Value-core `mem*` intrinsic: allocCall placed the 3 args in rdi/rsi/rdx (a
-  ## normal int-arg call), so just emit them, bind the loop scratch (rsi/rdx/rcx),
-  ## and run the shared inline loop. Result → rax (moved to its home by emitCall).
-  ##
-  ## A compile-time memcpy size of 0..64 bytes unrolls into sized `mov`s (no
-  ## `rep`, no 8-byte overrun of a 7-byte dest such as the string prefix cache).
-  let s = AsmSlot(cls: AInt, size: 8, align: 8)
-  var unroll = false
-  var nUnroll = 0'i64
-  if builtin == "memcpy" and argCurs.len >= 3:
-    let (ok, n) = g.tryConstFold(argCurs[2])
-    if ok and n >= 0 and n <= 64:
-      unroll = true
-      nUnroll = n
-  let nArgs = if unroll: 2 else: min(3, argCurs.len)
-  # Each argument register is SEALED once it holds its value: the next
-  # argument may need a scratch register of its own (`&p[i]` stages the index),
-  # and an unsealed rdi is as good a pick as any — which overwrote the
-  # destination pointer with the index, the first time an operand was more than
-  # a leaf (shoggoth's `(memcpy …)` for a copy loop).
-  var placed: set[Reg] = {}
-  for idx in 0 ..< nArgs:
-    var aD = regLoc(g.md.intArgRegs[idx], s)
-    g.releaseArgDest(aD.r, (if argCurs[idx].kind == Symbol: argCurs[idx].symId else: NoSymId))
-    if idx < locOps and not (argCurs[idx].kind == TagLit and argCurs[idx].exprKind == HaddrC):
-      g.emitLvalAddr(argCurs[idx], AddrSlot, aD)  # a block-memory row's bare location
-    else:
-      g.emitValue(argCurs[idx], aD)             # → rdi / rsi / rdx
-    g.rb.sealAccum aD.r
-    placed.incl aD.r
-  g.rb.unsealAccums placed
-  # rdi (dest ptr) and rax (result/byte) are used RAW by the inline loop; a call-free
-  # local the allocator homed in one of them leaves a stale typed name that `emReg`
-  # would emit. Kill it so the loop sees raw registers (rsi/rdx/rcx get fresh temps).
-  g.releaseStaleName(RDI); g.releaseStaleName(RAX)
-  if unroll:
-    if nUnroll > 0:
-      g.copyAggr(RDI, RSI, int(nUnroll), RAX)
-    g.movReg(RAX, RDI)
-  else:
-    g.bindTemp(RSI, s); g.bindTemp(RDX, s); g.bindTemp(RCX, s)
-    g.genMemIntrinBody(builtin)
 
 proc atomicValueIsImm(loc: Location): bool {.inline.} = loc.kind == Imm
 
@@ -1163,7 +1117,7 @@ proc prematLval*(g: var CodeGen; c: Cursor; asBase = false; hint = NoReg;
         # register, and before the index it would only hold that across the
         # evaluation. A call in the base would clobber the index, or one in the index
         # write what the base reads.
-        let idxFirst = idxPeek.kind == TagLit and not subtreeHasCall(c, g.prog.memIntrinsics)
+        let idxFirst = idxPeek.kind == TagLit and not subtreeHasCall(c)
         if idxFirst:
           g.dropReservations(c)
           g.prematComputed(idxPeek, hint)
@@ -1193,8 +1147,8 @@ proc prematLval*(g: var CodeGen; c: Cursor; asBase = false; hint = NoReg;
         # A spilled pointer is reloaded AFTER the index: before it, the reload would
         # only hold a register across the index's evaluation. A call may write the
         # slot, so then the pointer goes first.
-        let late = not subtreeHasCall(idxPeek, g.prog.memIntrinsics)
-        if late and cc.kind == TagLit and not subtreeHasCall(cc, g.prog.memIntrinsics):
+        let late = not subtreeHasCall(idxPeek)
+        if late and cc.kind == TagLit and not subtreeHasCall(cc):
           g.dropReservations(c)
         let ptrPos = cursorToPosition(g.buf[], cc)
         if late: g.prematComputed(cc, hint)             # the pointer → its register (follow steals)
@@ -2019,7 +1973,7 @@ proc tryRmwStore*(g: var CodeGen; lhs: Cursor): bool =
   if sameTree(aC, lhs): srcC = bC
   elif commutativeExpr(rhs.exprKind) and sameTree(bC, lhs): srcC = aC
   else: return false
-  if subtreeHasCall(srcC, g.prog.memIntrinsics): return false   # see WHAT MAKES IT SOUND
+  if subtreeHasCall(srcC): return false   # see WHAT MAKES IT SOUND
   if not g.rmwIntOperand(lhs) or not g.rmwIntOperand(srcC): return false
   srcC = g.rmwStripConv(srcC, g.exprSlot(lhs).size * 8)
   # The source value FIRST, then the lvalue's address parts — the order (and the
@@ -4914,153 +4868,6 @@ proc lowMask(n: int): int64 =
   ## The low `n` bytes set (0 < n < 8).
   (1'i64 shl (8 * n)) - 1
 
-proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Location) =
-  ## A block-memory row (`programs.nim`, "the block-memory rows"): an instruction
-  ## like any other, chosen from the operands' TYPE and the byte count N:
-  ##
-  ## * a scalar with N its width: `D = 0`, `D = S` (any home, the `asgn` path), or
-  ##   a compare of the bytes in memory order — `bswap` both, shift the N bytes
-  ##   down, compare unsigned;
-  ## * a register-resident integer with N below its width: a mask;
-  ## * anything else (an aggregate, an array span): straight-line memory moves —
-  ##   the aggregate-assignment copy, a run of zero stores, a byte-wise compare.
-  ##
-  ## Only a count that is not a literal (`memRowIsLoop`) runs a loop: the inline
-  ## loop a call to C's `memset`/`memcpy`/`memcmp` gets, inside the caller-save
-  ## window `emitCall` opens — which is why the analyser makes that one, and only
-  ## that one, a call point. Never diverging, never a tail call.
-  let ops = memRowOperands(c)
-  let countArg = memRowCountArg(ops, op)
-  let present = not cursorIsNil(countArg)
-  if present and not isConstCount(countArg):
-    g.killAllMirrors()
-    let w = g.emCallerSaveOpen()
-    g.bridgeStep("a call", bdTwoInRegs)
-    var lits = createTokenBuf(4, sharedPool = c.pool, sharedTags = c.tags)
-    let argCurs = memRowArgs(c, op, lits)
-    let builtin = case op
-                  of ZeroMemOp: "memset"
-                  of CopyMemOp: "memcpy"
-                  else: "memcmp"
-    g.emitMemIntrin(argCurs, builtin, locOps = (if op == ZeroMemOp: 1 else: 2))
-    if op == CmpMemOp: g.settleResultReg(dest, RAX)
-    else: dest = Location(kind: Undef)          # no value: nothing consumes this node
-    g.emCallerSaveClose(w, dest)
-    return
-  let l0 = memRowLoc(ops[0])
-  let l1 = if memLocOperands(op) > 1: memRowLoc(ops[1]) else: l0
-  let slot = g.exprSlot(l0)
-  var n = slot.size
-  if present:
-    let (ok, v) = g.tryConstFold(countArg)
-    assert ok, "arkham x64n: a block-memory row's constant count did not fold"
-    n = int(v)
-  let scalar = slot.kind in {AInt, AUInt, AFloat} and slot.size in [1, 2, 4, 8]
-  if op != CmpMemOp: dest = Location(kind: Undef)
-  if n == 0 and op != CmpMemOp: return
-  case op
-  of ZeroMemOp:
-    let d = g.memLvalDest(l0)
-    if scalar and n == slot.size:
-      var lits = createTokenBuf(2, sharedPool = c.pool, sharedTags = c.tags)
-      if slot.isFloat: lits.addFloatLit 0.0
-      else: lits.addIntLit 0
-      g.genStore(cursorAt(lits, 0), d)          # `D = 0`
-    elif scalar and n < slot.size and d.kind == InReg:
-      g.bridgeStep("a partial zero", bdTransient)
-      let m = g.pickStagingSealed("a partial-zero mask", ScalarSlot)
-      g.movImm(m, not lowMask(n))
-      g.binReg(AndX64, d.r, m)
-      g.giveBack m
-    else:
-      g.bridgeStep("a memory zero", bdTwoInRegs)
-      let p = g.pickStagingSealed("a memory-zero address", AddrSlot)
-      g.memAddrInto(l0, p)
-      let z = g.pickStagingSealed("a memory-zero zero", AddrSlot, avoid = p)
-      g.movImm(z, 0)
-      g.emZeroBytesThroughPtr(p, z, n)
-      g.giveBack z
-      g.giveBack p
-  of CopyMemOp:
-    let d = g.memLvalDest(l0)
-    if n == slot.size and (scalar or slot.kind == AMem):
-      g.genStore(l1, d)                         # `D = S`, the assignment
-    elif scalar and n < slot.size and d.kind == InReg:
-      g.bridgeStep("a partial copy", bdTwoInRegs)
-      let t = g.pickStagingSealed("a partial-copy value", ScalarSlot)
-      var tv = regLoc(t, ScalarSlot)
-      g.emitValue(l1, tv)
-      if tv.kind == InReg and tv.r != t: g.movReg(t, tv.r)
-      let m = g.pickStagingSealed("a partial-copy mask", ScalarSlot, avoid = t)
-      g.movImm(m, lowMask(n))
-      g.binReg(AndX64, t, m)
-      g.movImm(m, not lowMask(n))
-      g.binReg(AndX64, d.r, m)
-      g.binReg(OrX64, d.r, t)
-      g.giveBack m
-      g.giveBack t
-    else:
-      g.genAggrCopyStore(l1, d, n)              # straight-line moves
-  else:
-    # `cmpMemIns`: memcmp's sign, as `(i 32)` — the row's declared result type.
-    let resSlot = slotOf(g.prog, instrTargetOf(g.prog, sub(c).symId).retType)
-    let ta = g.takeMemTmp("a memory compare")
-    let tb = g.takeMemTmp("a memory compare")
-    if n == 0:
-      g.movImm(ta, 0)                           # no byte differs
-    elif scalar and n <= slot.size:
-      for (t, v) in [(ta, l0), (tb, l1)]:
-        if slot.isFloat:
-          var fv = Location(kind: Undef, typ: slot)
-          g.emitFValue(v, fv)
-          g.fmovToGpr(t, fv.f, slot.size * 8)
-          g.freeVal(fv)
-        else:
-          var tv = regLoc(t, ScalarSlot, isTemp = true)
-          g.emitValue(v, tv)
-          if tv.kind == InReg and tv.r != t: g.movReg(t, tv.r)
-          elif tv.kind != InReg: g.place(tv, t)
-        # memcmp orders the bytes as they lie in memory — least significant
-        # first here — so byte-reverse, and shift the N bytes down (which also
-        # discards whatever was above them); then compare UNSIGNED.
-        g.ab.tree BswapX64: (g.emReg t; g.ab.intLit 64)
-        if n < 8: g.binImm(ShrX64, t, int64(64 - 8 * n))
-      g.binReg(CmpX64, ta, tb)
-      g.ab.tree SetaX64: g.emReg ta             # setcc leaves the flags alone …
-      g.ab.tree SetbX64: g.emReg tb
-      g.binImm(AndX64, ta, 1)                   # … and writes only the low byte
-      g.binImm(AndX64, tb, 1)
-      g.binReg(SubX64, ta, tb)                  # -1 / 0 / 1
-    else:
-      # The first differing byte decides, as an unsigned byte difference.
-      g.bridgeStep("a memory compare", bdTwoInRegs)
-      let pa = g.pickStagingSealed("a memory-compare address", AddrSlot)
-      g.memAddrInto(l0, pa)
-      let pb = g.pickStagingSealed("a memory-compare address", AddrSlot, avoid = pa)
-      g.memAddrInto(l1, pb)
-      let done = g.freshLabel()
-      for i in 0 ..< n:
-        g.ab.tree MovX64: (g.emReg ta; g.emByteAtImm(pa, i))
-        g.ab.tree MovX64: (g.emReg tb; g.emByteAtImm(pb, i))
-        g.binReg(SubX64, ta, tb)
-        if i < n - 1: g.emJcc(JneX64, done)
-      g.giveBack pb
-      g.giveBack pa
-      g.emLab done
-    g.freeVal(regLoc(tb, ScalarSlot, isTemp = true))
-    # Retype the temp to the row's result type (zero code — the value is
-    # canonical at any width) so whatever consumes it type-checks.
-    g.bindTemp(ta, resSlot)
-    let res = regLoc(ta, resSlot, isTemp = true)
-    case dest.kind
-    of Undef, NeedsReg, RegOrImm:
-      dest = res
-    of InReg:
-      g.movReg(dest.r, ta)
-      g.freeVal(res)
-    else:
-      g.storeScalar(dest, res)
-
 proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
                tail = false) =
   ## Caller-save wrapper: every caller-saved local bound right now is stored before
@@ -5523,9 +5330,6 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   if tgt.op.isFloatUnary:
     g.emitFloatInstr(c, tgt.op, dest)
     return
-  if tgt.op.isMemOp:
-    g.emitMemInstr(c, tgt.op, dest)
-    return
   if efFixedRegs in row.effects:
     lengError c, "`" & IntrinsicNames[tgt.op] & "` reads or writes registers no " &
               "operand names, so it is only legal inside an `{.assembler.}` " &
@@ -5657,7 +5461,7 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   # (idiv) and RCX (shift count) are fixed roles in `MachineDesc`; RAX's atomic role
   # has no such home, so it is stated here. A non-atomic row claims only the R11
   # bridge, as before.
-  let claims = if tgt.op.isAtomic or tgt.op in {XaddOp, CmpxchgOp}:
+  let claims = if tgt.op in {XaddOp, CmpxchgOp}:
                  atomicRegClaims(tgt.op)
                else: {R11}
   let sealedClaims = claims - g.plan.sealed
@@ -5694,7 +5498,7 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
         d = if g.isFoldableLeaf(a) or isImmLeaf(a): dontCare else: res
       else:
         d =
-          if (row.tie >= 0 and i != row.tie) or atomicValueMayBeImm(tgt.op, i):
+          if row.tie >= 0 and i != row.tie:
             regOrImm(g.exprSlot(a))
           else:
             g.instrOperandInPlace(a, written)
@@ -5706,12 +5510,6 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
       inc i
   if sealedHere: g.plan.unseal {res.r}
   g.plan.unseal sealedClaims
-  if tgt.op.isAtomic:
-    g.emitAtomicInstr(c, tgt.op, argCurs, res)
-    for d in ops:
-      if d.kind == InReg and d.isTemp and not (res.kind == InReg and d.r == res.r):
-        g.giveBack d.r
-    return
   if tgt.op.isVolatile:
     # ONE access, at exactly the pointee's width. `emMemAt` is the same typed
     # deref the atomics use, and for the same reason: an untyped `(mem p)` is a

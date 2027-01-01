@@ -525,14 +525,6 @@ proc asmVoidInstr(g: var CodeGen; c: Cursor; op: IntrinsicOp) =
       lengError imm, "`bkpt` takes an 8-bit immediate (0..255); " & $v &
                 " does not fit the instruction", g.asmInfo
     g.ab.tree BkptM: g.ab.intLit v
-  elif op.isAtomic:
-    # A fence lands here — void, and its one operand is a memory-order knob the
-    # back ends do not evaluate. Every atomic is an instruction SEQUENCE (an
-    # LL/SC retry loop on Arm), and a mode whose contract is one instruction per
-    # statement cannot honestly emit one.
-    lengError c, "`" & IntrinsicNames[op] & "` is an instruction SEQUENCE, not " &
-              "an instruction; an `.assembler` body emits exactly what it says",
-              g.asmInfo
   else:
     lengError c, "`" & IntrinsicNames[op] & "` has no Arm lowering as a statement",
               g.asmInfo
@@ -1045,8 +1037,10 @@ proc asmStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
                   g.md.targetName & " lowering; an " &
                   "`.assembler` proc has no fallback path", g.asmInfo
       case op
-      of CpuRelaxOp:
+      of YieldOp:
         g.ab.keyword YieldA64      # one spelling, hence one interned tag
+      of DmbOp:
+        g.ab.keyword DmbA64
       of SemihostOp:
         # RISC-V semihosting: nifasm emits the whole `slli x0,x0,0x1f` / `ebreak`
         # / `srai x0,x0,7` triple from this one keyword. The outer two are

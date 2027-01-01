@@ -240,9 +240,6 @@ type
                                ## one is NOT a call point for liveness: it never returns, so
                                ## nothing textually after it is reachable *through* it and no
                                ## value has to survive it. See `sawNoReturnCall`.
-    memCallees: Table[SymId, IntrinsicOp] ## the block-memory row procs (`zeroMemIns` …)
-                               ## this module applies (`Program.memIntrinsics`). An `(instr …)`
-                               ## on one is a call point: see `analyseMemInstr`.
     noReturnPositions: seq[int] ## token position of every DIVERGING call. Kept out of
                                ## `callPositions` (they deny nothing for `AllRegs`), but
                                ## still consulted for the fixed-role registers: `DivRegOk`
@@ -346,17 +343,6 @@ proc analyseInstr(c: var Context; n: var Cursor) =
           while n.hasMore: analyse(c, n)   # a read+write of the local, not an escape
       else:
         analyse(c, n)
-
-proc isMemInstr*(n: Cursor; memCallees: Table[SymId, IntrinsicOp]): bool =
-  ## Is `n` an `(instr SYM …)` on a block-memory row (`zeroMemIns` …) whose byte
-  ## count is a runtime value? That one runs a loop (`programs.memRowIsLoop`); any
-  ## other application is an instruction like the rest (`analyseInstr`).
-  if memCallees.len == 0 or n.kind != TagLit: return false
-  if n.stmtKind != InstrS and n.exprKind != InstrC: return false
-  let callee = sub(n)
-  if callee.kind != Symbol: return false
-  let op = memCallees.getOrDefault(callee.symId, NoIntrinsicOp)
-  result = op != NoIntrinsicOp and memRowIsLoop(n, op)
 
 proc classifyInit(n: Cursor): InitClass =
   ## Peel value-preserving wrappers (`cast`/`conv`/`suf`/`par` — the same set
@@ -507,40 +493,6 @@ proc endsDiverging(c: Context; branch: Cursor): bool =
     while probe.hasMore: (last = probe; skip probe)
     cur = last
 
-proc analyseMemInstr(c: var Context; n: var Cursor) =
-  ## A block-memory row with a RUNTIME byte count (`isMemInstr`) is lowered by the
-  ## very inline loop a call to the importc'd C function of that name gets: the
-  ## locations' ADDRESSES are marshalled into the first argument registers and the
-  ## loop's scratch takes volatiles. So each is a call point exactly like that call,
-  ## minus the callee — and never a diverging one — and its locations are
-  ## address-taken.
-  let op = c.memCallees.getOrDefault(sub(n).symId, NoIntrinsicOp)
-  let nLoc = memLocOperands(op)
-  c.callPositions.add ClobberSite(pos: posOf(c, n), stmtStart: c.stmtStart[^1])
-  if c.loopStack.len > 0: c.loopStack[^1].sawCall = true
-  var probe = n
-  probe.into:
-    skip probe                          # the callee symbol
-    var ordinal = 0
-    while probe.hasMore:
-      markArgParamsUnsafe(c, probe, ordinal, cleanCall = false)
-      skip probe
-      inc ordinal
-  c.openCalls.add posOf(c, n)
-  n.into:
-    skip n                              # the callee symbol
-    var i = 0
-    while n.hasMore:
-      if i < nLoc:
-        inc c.inAddr                    # `(haddr L)` or a bare `L`: its address is taken
-        analyse(c, n)
-        dec c.inAddr
-      else:
-        analyse(c, n)
-      inc i
-  discard c.openCalls.pop()
-  inc c.completedCalls
-
 proc analyse(c: var Context; n: var Cursor) =
   case n.kind
   of Symbol:
@@ -612,8 +564,7 @@ proc analyse(c: var Context; n: var Cursor) =
     case n.stmtKind
     of InstrS:                          # a two-address row: a statement, not a value
       c.res.clobbersBridgeReg = true    # see the expression case below
-      if isMemInstr(n, c.memCallees): analyseMemInstr(c, n)
-      else: analyseInstr(c, n)
+      analyseInstr(c, n)
     of NoStmt:
       case n.exprKind
       of PatC:
@@ -702,8 +653,7 @@ proc analyse(c: var Context; n: var Cursor) =
         # all the allocator needs to know is that some row in this body may take the
         # bridge, so the one client allowed to draw it must not here.
         c.res.clobbersBridgeReg = true
-        if isMemInstr(n, c.memCallees): analyseMemInstr(c, n)
-        else: analyseInstr(c, n)
+        analyseInstr(c, n)
       of DivC, ModC:
         c.res.clobbersDivReg = true     # idiv/div clobbers rdx
         c.divPositions.add ClobberSite(pos: posOf(c, n), stmtStart: c.stmtStart[^1])
@@ -961,13 +911,12 @@ proc analyseProc*(buf: var TokenBuf; procDecl: Cursor;
                   cleanCallees: HashSet[SymId] = initHashSet[SymId]();
                   procIsClean = false;
                   noReturnCallees: HashSet[SymId] = initHashSet[SymId]();
-                  memCallees: Table[SymId, IntrinsicOp] = initTable[SymId, IntrinsicOp]();
                   facts: seq[string] = @[]): ProcAnalysis =
   ## `procDecl` is at a `(proc name params rettype pragmas body)`. `tvars` names
   ## the module's thread-locals so their uses force a call-like analysis. `buf` is the
   ## buffer `procDecl` points into (for cursor → position mapping).
   var c = Context(tvars: tvars, gvars: gvars, cleanCallees: cleanCallees,
-                  noReturnCallees: noReturnCallees, memCallees: memCallees,
+                  noReturnCallees: noReturnCallees,
                   procIsClean: procIsClean, buf: addr buf, facts: facts)
   var n = procDecl
   assert n.stmtKind == ProcS

@@ -517,16 +517,9 @@ proc genInstrLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
     var args: seq[LLValue] = @[]
     skip n                                  # the callee symbol
     let firstArg = n
-    let nLocs = if op.isMemOp: memLocOperands(op) else: 0
     while n.hasMore:
       var a = LLValue()
-      if args.len < nLocs and n.exprKind != HaddrC:
-        # a block-memory row's read location, a bare lvalue: pass its address
-        var lv = LLValue()
-        genLvalueLLVM(c, n, lv)
-        a = lv.withType(c.prim.ptrT)
-      else:
-        genExprLLVM(c, n, a)
+      genExprLLVM(c, n, a)
       args.add a
 
     c.setLoc(start.info)
@@ -548,36 +541,6 @@ proc genInstrLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
         coerceInPlace(c, args[1], getType(c.m, value), cell)
         c.emit LLInstr(kind: llStore, storeValue: args[1], storePtr: args[0], storeVolatile: true)
         result = llNoneVal()
-    elif op.isAtomic:
-      genAtomicCall(c, cBuiltinFor(op, bits), args, retType, result)
-    elif op.isMemOp:
-      # The same lowering as a call to the importc'd C function of that name. The
-      # location operands are pointers here (`(haddr L)`, or a bare lvalue's
-      # address); an absent byte count is the size of the first location's type.
-      let nLoc = memLocOperands(op)
-      var size: LLValue
-      if args.len > nLoc:
-        size = sizeToI64(c, args[nLoc])
-      else:
-        var inner = firstArg
-        if inner.exprKind == HaddrC: inc inner
-        let typ = genTypeLLVMReadOnly(c, getType(c.m, inner))
-        let t1 = c.emitGEP(typ, llNull(c.prim.ptrT), [llIntTextC("1", c.prim.i32)],
-            inbounds = false)
-        let t2 = c.nextTemp()
-        let res = llReg(t2, c.llIntBits(c.bits))
-        c.emit LLInstr(kind: llPtrtoint, result: res, castOp: "ptrtoint", castSrc: t1,
-                       castDstType: c.llIntBits(c.bits))
-        size = sizeToI64(c, res)
-      let callArgs =
-        if op == ZeroMemOp: @[args[0], llIntTextC("0", c.prim.i32), size]
-        else: @[args[0], args[1], size]
-      let name = case op
-                 of ZeroMemOp: "memset"
-                 of CopyMemOp: "memcpy"
-                 else: "memcmp"
-      genMemIntrinsicCall(c, name, callArgs, retType, result)
-
     else:
       let builtin = cBuiltinFor(op, bits)
       if builtin.len == 0:

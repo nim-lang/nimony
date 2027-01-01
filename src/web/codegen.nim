@@ -1378,22 +1378,8 @@ proc collectNames(c: Cursor; taken: var HashSet[SymId]) =
 proc markTaken(g: var WebGen; c: Cursor; taken: var HashSet[SymId]) =
   ## Every name whose address is taken, at any depth. Such a local cannot live
   ## in a function local: nothing can point at one, and a Nim address is an
-  ## offset into linear memory. A block-memory row's read locations are bare
-  ## lvalues, but this back end passes their addresses (`genMemRow`).
+  ## offset into linear memory.
   if c.kind != TagLit: return
-  if (c.stmtKind == InstrS or c.exprKind == InstrC) and sub(c).kind == Symbol:
-    let op = instrTargetOf(g.prog, sub(c).symId).op
-    if op.isMemOp:
-      var t = c
-      t.into:
-        skip t                                  # the callee
-        var i = 0
-        while t.hasMore:
-          if i < memLocOperands(op): collectNames(t, taken)
-          else: markTaken(g, t, taken)
-          skip t
-          inc i
-      return
   if c.exprKind in {AddrC, HaddrC}:
     # Mark EVERY name in the operand, not just a top-level symbol: the base of
     # `(addr (baseobj …))` / `(addr (dot …))` needs a slot too. The walk
@@ -2252,42 +2238,6 @@ proc genMemIntrin(g: var WebGen; name: string; t: var Cursor; wantValue: bool) =
   else:
     err g, "mem intrinsic not supported yet: " & name
 
-proc genMemRow(g: var WebGen; op: IntrinsicOp; t: var Cursor; wantValue: bool) =
-  ## A block-memory row: its operands are LOCATIONS — the written one spelled
-  ## `(haddr L)` (whose value is L's address), the read ones bare lvalues — and
-  ## the byte count is optional: absent, it is the size of the first location's
-  ## type. Lowered like the C function of that name.
-  var loc0 = t
-  if loc0.kind == TagLit and loc0.exprKind == HaddrC: inc loc0
-  let size = byteSize(g, lengType(g, loc0))
-  let nLoc = memLocOperands(op)
-  case op
-  of ZeroMemOp:
-    if wantValue: err g, "zeroMemIns has no value"
-    g.outp.openTree MemFill
-  of CopyMemOp:
-    if wantValue: err g, "copyMemIns has no value"
-    g.outp.openTree MemCopy
-  else:
-    g.needMemcmp = true
-    g.outp.openTree Call
-    g.outp.symUse g.memcmpFn
-  for i in 0 ..< nLoc:
-    if t.kind == TagLit and t.exprKind == HaddrC:
-      g.genExprCoerced(t, wU32)               # `(haddr L)`: L's address
-    else:
-      genAddr(g, t)                           # a bare read location
-    skip t
-    if op == ZeroMemOp:
-      g.intLitAs(0, false, wI32)              # the fill byte
-  if t.hasMore:
-    g.genExprCoerced(t, wI32)                 # the explicit byte count
-    skip t
-  else:
-    g.intLitAs(size, false, wI32)
-  while t.hasMore: skip t
-  g.outp.closeTag
-
 proc newTemp(g: var WebGen; w: WidthCode): SymId =
   ## A generator temporary: a local of width `w`, declared with the others.
   result = tmpName(g)
@@ -2319,152 +2269,7 @@ proc genInstr(g: var WebGen; c: Cursor; wantValue: bool) =
     let nm = t.symId
     let it = instrTargetOf(g.prog, nm)
     skip t
-    case it.op
-    of ZeroMemOp, CopyMemOp, CmpMemOp: genMemRow(g, it.op, t, wantValue)
-    of AtomicLoadOp:
-      let w = widthOf(scalOf(g, lengType(g, c)))
-      g.outp.tree HLoad:
-        g.outp.width w
-        g.genExprCoerced(t, wU32)                # the pointer
-        while t.hasMore: skip t                  # memorder
-    of AtomicStoreOp:
-      if wantValue: err g, "(instr …) atomic store has no value"
-      var vc = t
-      skip vc
-      let w = widthOf(scalOf(g, lengType(g, vc)))
-      g.outp.tree HStore:
-        g.outp.width w
-        g.genExprCoerced(t, wU32)                # pointer
-        skip t
-        g.genExprCoerced(t, w)                   # value
-        while t.hasMore: skip t                  # memorder
-    of AtomicAddFetchOp, AtomicSubFetchOp:
-      # returns the NEW value: load, op, store.
-      let w = widthOf(scalOf(g, lengType(g, c)))
-      let op = if it.op == AtomicAddFetchOp: Add else: Sub
-      let pv = newTemp(g, wU32)
-      let rv = newTemp(g, w)
-      g.outp.openTree Seq
-      g.setLocal pv:
-        g.genExprCoerced(t, wU32)                # pointer
-        skip t
-      g.setLocal rv:
-        g.outp.tree op:
-          g.outp.width w
-          g.hloadOf(w, pv)
-          g.genExprCoerced(t, w)                 # delta
-          while t.hasMore: skip t                # memorder
-      g.outp.tree HStore:
-        g.outp.width w
-        g.outp.symUse pv
-        g.outp.symUse rv
-      if wantValue: g.outp.symUse rv
-      g.outp.closeTag
-    of AtomicFetchAddOp, AtomicFetchSubOp, AtomicFetchAndOp,
-       AtomicFetchOrOp, AtomicFetchXorOp:
-      # returns the OLD value.
-      let w = widthOf(scalOf(g, lengType(g, c)))
-      let op = case it.op
-               of AtomicFetchAddOp: Add
-               of AtomicFetchSubOp: Sub
-               of AtomicFetchAndOp: And
-               of AtomicFetchOrOp: Or
-               else: Xor
-      let pv = newTemp(g, wU32)
-      let dv = newTemp(g, w)
-      let ov = newTemp(g, w)
-      g.outp.openTree Seq
-      g.setLocal pv:
-        g.genExprCoerced(t, wU32)                # pointer
-        skip t
-      g.setLocal dv:
-        g.genExprCoerced(t, w)                   # operand
-        skip t
-      while t.hasMore: skip t                    # memorder
-      g.setLocal ov:
-        g.hloadOf(w, pv)
-      g.outp.tree HStore:
-        g.outp.width w
-        g.outp.symUse pv
-        g.outp.tree op:
-          g.outp.width w
-          g.outp.symUse ov
-          g.outp.symUse dv
-      if wantValue: g.outp.symUse ov
-      g.outp.closeTag
-    of AtomicExchangeOp:
-      # (ptr, val, order) → the old value. A single-threaded swap.
-      var pT = lengType(g, t)
-      let elemT = innerType(g.prog, resolveType(g.prog, pT))
-      let w = widthOf(scalOf(g, elemT))
-      let pv = newTemp(g, wU32)
-      let vv = newTemp(g, w)
-      let ov = newTemp(g, w)
-      g.outp.openTree Seq
-      g.setLocal pv:
-        g.genExprCoerced(t, wU32)                # pointer
-        skip t
-      g.setLocal vv:
-        g.genExprCoerced(t, w)                   # value
-        skip t
-      while t.hasMore: skip t                    # memorder
-      g.setLocal ov:
-        g.hloadOf(w, pv)
-      g.outp.tree HStore:
-        g.outp.width w
-        g.outp.symUse pv
-        g.outp.symUse vv
-      if wantValue: g.outp.symUse ov
-      g.outp.closeTag
-    of AtomicCompareExchangeOp:
-      # (ptr, expected_ptr, desired, weak, succ_order, fail_order) → bool.
-      # Single-threaded: if *ptr == *expected { *ptr = desired; true }
-      #                  else { *expected = *ptr; false }
-      var pT = lengType(g, t)
-      let elemT = innerType(g.prog, resolveType(g.prog, pT))
-      let w = widthOf(scalOf(g, elemT))
-      let pv = newTemp(g, wU32)
-      let ev = newTemp(g, wU32)
-      let dv = newTemp(g, w)
-      let cv = newTemp(g, w)
-      g.outp.openTree Seq
-      g.setLocal pv:
-        g.genExprCoerced(t, wU32)                # ptr
-        skip t
-      g.setLocal ev:
-        g.genExprCoerced(t, wU32)                # expected: a POINTER
-        skip t
-      g.setLocal dv:
-        g.genExprCoerced(t, w)                   # desired
-        skip t
-      while t.hasMore: skip t                    # weak + memorders
-      g.setLocal cv:
-        g.hloadOf(w, pv)
-      g.outp.openTree Cond
-      g.outp.tree Eq:
-        g.outp.width w
-        g.outp.symUse cv
-        g.hloadOf(w, ev)
-      g.outp.tree Seq:
-        g.outp.tree HStore:
-          g.outp.width w
-          g.outp.symUse pv
-          g.outp.symUse dv
-        g.outp.lit TrueLit
-      g.outp.tree Seq:
-        g.outp.tree HStore:
-          g.outp.width w
-          g.outp.symUse ev
-          g.outp.symUse cv
-        g.outp.lit FalseLit
-      g.outp.closeTag                            # Cond
-      g.outp.closeTag                            # Seq
-    of CpuRelaxOp:
-      # A spin-wait hint: a single-threaded target has nobody to wait for.
-      while t.hasMore: skip t
-      g.outp.numLit 0
-    else:
-      err g, "(instr …) not lowered by the web back end: " & $it.op
+    err g, "(instr …) not lowered by the web back end: " & $it.op
 
 proc importjsTemplate(decl: Cursor): string =
   ## The `{.importjs: "tpl".}` splice template, carried in the proc's pragma
@@ -2921,20 +2726,17 @@ proc genCallFrom(g: var WebGen; t: var Cursor; wantValue: bool) =
     var base = g.spell(nm)
     if ct.asmName != NoTypeSym: base = g.prog.cNameOfAsmName(ct.asmName)
     genSyscall(g, base, target, t, wantValue)
-  elif known and ct.wasmMem.len > 0:
-    # The wasm memory builtins are not bit operations, so the frontend's
-    # wrapper rewriting leaves them as calls: lowered inline to the page pair.
-    if ct.wasmMem == "__builtin_wasm_memory_size":
-      g.outp.lit MemSize
-      while t.hasMore: skip t                # zero args, drain defensively
-    else:
-      g.outp.openTree MemGrow
-      g.genExprCoerced(t, wI32)
-      skip t
-      while t.hasMore: skip t
-      g.outp.closeTag
   elif known and extName in ["memcpy", "memmove", "memset", "memcmp"]:
     genMemIntrin(g, extName, t, wantValue)
+  elif known and extName == "__builtin_wasm_memory_size":
+    g.outp.lit MemSize
+    while t.hasMore: skip t                # zero args, drain defensively
+  elif known and extName == "__builtin_wasm_memory_grow":
+    g.outp.openTree MemGrow
+    g.genExprCoerced(t, wI32)
+    skip t
+    while t.hasMore: skip t
+    g.outp.closeTag
   elif known and extName in ["__builtin_ctz", "__builtin_clz", "__builtin_popcount",
                               "__builtin_ctzll", "__builtin_clzll", "__builtin_popcountll"]:
     # Nim programs never arrive here: the frontend forwards these decls to
