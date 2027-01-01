@@ -594,11 +594,8 @@ proc isTrivial*(c: var LiftingCtx; typ: TypeCursor): bool =
         return false
       skip tup
     result = true
-  of UntypedT, TypedT:
-    # Template/macro meta-types carry no runtime value, so no hooks.
-    result = true
   of NoType, NiltT, OrT, AndT, NotT, ConceptT, DistinctT, StaticT, InvokeT,
-     TypekindT, PluginCallT:
+     TypekindT, UntypedT, TypedT, PluginCallT:
     # `PluginCallT` is frontend-only: a deferred plugin call is resolved by
     # every instantiation, and only instantiations reach hexer.
     echo "isTrivial: ", toString(typ, false)

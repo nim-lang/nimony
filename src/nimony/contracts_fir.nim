@@ -6070,6 +6070,10 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     if killIsBarrier(c, n): noteBarrier(w, [])
     skip n
     return
+  if n.stmtKind in {MacroS, TemplateS, TypeS}:
+    # A declaration writes nothing: a template's body runs where it is expanded.
+    skip n
+    return
   if n.stmtKind == YldS: noteBarrier(w, []) # runs the caller's loop body
   if n.stmtKind in {IncS, DecS}:
     # `inc x, y` writes `x = x + y`: a step whose direction the value tells
