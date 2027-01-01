@@ -893,13 +893,57 @@ proc stripAnalysisFacts*(buf: sink TokenBuf): TokenBuf =
   while n.hasMore:
     stripAnalysisFactsInto result, n
 
-proc toFinalIr*(pass: var Pass; analysisFacts = true) =
-  ## `analysisFacts`: see `Context.analysisFacts`.
+proc isLocation(n: Cursor): bool =
+  ## A variable or a path into one: something `haddr` can take.
+  var n = n
+  while n.isTagLit and n.exprKind in {DotX, TupatX, ArratX, AtX}: inc n
+  result = n.isSymbol or
+    (n.isTagLit and n.exprKind in {DdotX, HderefX, DerefX, PatX})
+
+proc markCallArgs(dest: var TokenBuf; n: var Cursor) =
+  copyInto dest, n:
+    dest.takeTree n # the iterator
+    while n.hasMore:
+      if isLocation(n):
+        let info = n.info
+        dest.copyIntoKind HderefX, info:
+          dest.copyIntoKind HaddrX, info:
+            dest.takeTree n
+      else:
+        dest.takeTree n
+
+proc markLocationArgsInto(dest: var TokenBuf; n: var Cursor) =
+  if not n.isTagLit:
+    dest.takeTree n
+  else:
+    let isFor = n.stmtKind == ForS
+    copyInto dest, n:
+      if isFor:
+        if n.exprKind in CallKinds:
+          markCallArgs dest, n
+        elif n.exprKind == HderefX and n.childCursor.exprKind in CallKinds:
+          copyInto dest, n: markCallArgs dest, n
+      while n.hasMore: markLocationArgsInto dest, n
+
+proc markLocationArgs*(buf: sink TokenBuf): TokenBuf =
+  ## For `{.feature: "legacyBorrows".}`: writes the argument `s` of a `for`'s
+  ## iterator as `(hderef (haddr s))`, which tells the iterator inliner to bind
+  ## the location and not its value. It is a mark on the loop, not a mode of the
+  ## module: an iterator's own loops are expanded into other modules. Runs
+  ## after contract analysis, which sees the arguments as written.
+  var n = beginRead(buf)
+  result = createTokenBuf(buf.len)
+  while n.hasMore:
+    markLocationArgsInto result, n
+
+proc toFinalIr*(pass: var Pass; analysisFacts = true; lateIterArgs = false) =
+  ## `analysisFacts`: see `Context.analysisFacts`. `lateIterArgs`: see
+  ## `lowerExprs`.
   var c = Context(counter: 0, typeCache: createTypeCache(pass.bits),
                   thisModuleSuffix: pass.moduleSuffix,
                   analysisFacts: analysisFacts)
   c.openScope()
-  lowerExprs(pass, TowardsFinalIr)
+  lowerExprs(pass, TowardsFinalIr, lateIterArgs = lateIterArgs)
   pass.prepareForNext("finalir")
   var n = pass.n
   assert n.stmtKind == StmtsS, $n.kind

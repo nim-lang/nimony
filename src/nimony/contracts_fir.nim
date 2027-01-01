@@ -6546,7 +6546,7 @@ proc traverseFor(c: var FirContext; n: var Cursor) =
     let errs = c.errors.len
     declareForVars c, n, firstArg, binders
     # one diagnostic per loop
-    if binders.len > 0 and c.errors.len == errs:
+    if binders.len > 0 and c.errors.len == errs and LegacyBorrowsFeature notin c.features:
       borrowForArgs c, iterStart, binders[0]
     skip n # the loop variables
     let liveBefore = c.p.tr.live
@@ -7614,14 +7614,14 @@ proc applyVerdicts(buf: var TokenBuf; dischargedIndexes, provenCalls: HashSet[in
     endRead(n)
   swap buf, res
 
-proc lowerToFinalIr*(input: var TokenBuf; moduleSuffix: string; bits: int): TokenBuf =
+proc lowerToFinalIr*(input: var TokenBuf; moduleSuffix: string; features: set[Feature]; bits: int): TokenBuf =
   ## Run the Final-IR lowering (`finalir.nim`, which itself runs xelim first).
   var n = beginRead(input)
   # this storage is reused for the Final IR, which is up to 1.5x its input
   var buf = createTokenBuf(input.len + input.len div 2)
   buf.addSubtree n
   var pass = initPass(move buf, moduleSuffix, "xelim_finalir", bits)
-  toFinalIr(pass)
+  toFinalIr(pass, lateIterArgs = LegacyBorrowsFeature in features)
   result = ensureMove pass.dest
 
 proc analyzeFinalIr*(finalBuf: var TokenBuf; moduleSuffix: string; features: set[Feature]; bits: int;
@@ -7683,7 +7683,7 @@ proc analyzeFinalIr*(finalBuf: var TokenBuf; moduleSuffix: string; features: set
 proc analyzeContractsFinalIr*(input: var TokenBuf; moduleSuffix: string; features: set[Feature]; bits: int; verbose = false): TokenBuf =
   ## Lower `input` and analyze it. nimsem lowers once and calls
   ## `analyzeFinalIr` directly.
-  var finalBuf = lowerToFinalIr(input, moduleSuffix, bits)
+  var finalBuf = lowerToFinalIr(input, moduleSuffix, features, bits)
   result = analyzeFinalIr(finalBuf, moduleSuffix, features, bits,
                           (ref Table[SymId, HooksPerType])(), verbose)
 

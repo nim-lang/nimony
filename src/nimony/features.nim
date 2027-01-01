@@ -88,6 +88,12 @@ type
       ## return type, a bare generic type (`seq`), `typedesc`, `distinct`,
       ## `using`, or in a proc literal or proc type. Without the feature these
       ## are errors (v2 implies it).
+    LegacyBorrowsFeature
+      ## Nimony 6.0.0's `for` loops: an argument of an inline iterator stands
+      ## for the caller's location, which the loop body may change, and only a
+      ## `var`/`lent` loop variable borrows. Unsafe: the body can free what the
+      ## iterator reads. Without it the arguments are evaluated once, and what
+      ## the iterator reads stays borrowed until the loop ends.
 
 func normalizeFeatureName(s: string): string =
   result = newStringOfCap(s.len)
@@ -118,6 +124,7 @@ func parseFeatures*(s: string): set[Feature] =
   of "ownedrefs": {OwnedRefsFeature}
   of "totalwhens": {TotalWhensFeature}
   of "implicitgenerics": {ImplicitGenericsFeature}
+  of "legacyborrows": {LegacyBorrowsFeature}
   of "v2": {UntypedFeature, LenientConvertersFeature,
             AutoClosuresFeature, LenientNilsFeature, IgnoreStyleFeature,
             VarToverloadsFeature, LenientFloatsFeature, LenientAliasingFeature,

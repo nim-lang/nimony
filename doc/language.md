@@ -2874,6 +2874,35 @@ Other fields at the same level (siblings) remain accessible:
     # c.elements.add(x)    # Error: 'c.elements' is borrowed
   ```
 
+### Iterator arguments
+
+The call of an inline iterator lasts as long as the loop, and the loop body runs
+during it. Its arguments follow the rules of other calls for that long:
+
+- An argument passed by value, such as an `int`, is evaluated once, before the
+  first iteration. Changing the variable in the body does not change the loop.
+- Whatever else the iterator reads, such as a `seq` or a `string`, is borrowed
+  until the loop ends, no matter what the iterator yields.
+
+  ```nim
+  iterator each(s: seq[int]): int =
+    for i in 0 ..< s.len: yield s[i]
+
+  var s = @[3, 2, 1]
+  for i in 0 ..< s[0]: # `s[0]` is read once
+    s.add i            # OK
+
+  for x in each(s):
+    s = @[x]           # Error: 's' is borrowed and cannot be mutated
+  ```
+
+A `.closure` or `.passive` iterator owns its parameters, so it borrows nothing.
+
+Nimony 6.0.0 only borrowed for a `var` or `lent` loop variable and read `n` in
+`0 ..< n` again on every iteration. `{.feature: "legacyBorrows".}` restores that
+for the loops of a module. It is not memory safe: the body can free what the
+iterator still reads.
+
 ### Borrows carried by views
 
 A view keeps borrowing what it was made from for as long as it lives, and so
@@ -5543,6 +5572,7 @@ The following features are available:
 | `"assumeSync"` | Turns off the shared-global check for this module and trusts the module's own globals everywhere: a routine may otherwise access a mutable global only by passing it to a `var`/`ptr` parameter of a `.sync` routine (atomics, lock operations) or inside `{.cast(assumeSync).}:`. For compatibility with Nim 2. |
 | `"staticOverloads"` | When two overloads differ only in whether a parameter is `static[T]` or `T`, prefer the `static` one for a constant argument instead of reporting an ambiguity. For compatibility with Nim 2. |
 | `"ownedRefs"` | Object constructors yield `owned`, so the creator of a cell is its owner. See [Owned references](#owned-references). |
+| `"legacyBorrows"` | Restores the `for` loops of Nimony 6.0.0: the loop body may mutate what an inline iterator reads, and a scalar argument such as `n` in `0 ..< n` is read again on every iteration. Not memory safe, and not implied by `"v2"`. See [Iterator arguments](#iterator-arguments). |
 | `"v2"`  | meta feature: Enable all features that help for compatibility with Nim 2. |
 
 

@@ -188,7 +188,8 @@ proc transformStmt(e: var EContext; dest: var TokenBuf; c: var Cursor)
 proc transformForFir(e: var EContext; dest: var TokenBuf; c: var Cursor)
 
 proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor;
-                   relations: var Table[SymId, SymId]; byAddr: HashSet[SymId]) =
+                   relations: var Table[SymId, SymId]; byAddr: HashSet[SymId];
+                   substs: Table[SymId, Cursor]) =
   case c.kind
   of DotToken:
     dest.addSubtree c
@@ -204,7 +205,7 @@ proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor;
         dest.addSymDef(newName, c.info)
         inc c
         while c.hasMore:
-          replaceSymbol(e, dest, c, relations, byAddr)
+          replaceSymbol(e, dest, c, relations, byAddr, substs)
     of PragmasS:
       # Pragma lists declare no locals to rename, so copy them verbatim instead
       # of descending. This also keeps us from treating a `(cursor)` *pragma* as
@@ -229,19 +230,21 @@ proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor;
         takeInto dest, c:
           dest.takeTree c
           while c.hasMore:
-            replaceSymbol(e, dest, c, relations, byAddr)
+            replaceSymbol(e, dest, c, relations, byAddr, substs)
       elif c.exprKind in {DotX, DdotX}:
         takeInto dest, c:
-          replaceSymbol(e, dest, c, relations, byAddr)
+          replaceSymbol(e, dest, c, relations, byAddr, substs)
           while c.hasMore:
             dest.takeTree c
       else:
         takeInto dest, c:
           while c.hasMore:
-            replaceSymbol(e, dest, c, relations, byAddr)
+            replaceSymbol(e, dest, c, relations, byAddr, substs)
   of Symbol:
     let s = c.symId
-    if relations.hasKey(s):
+    if substs.hasKey(s):
+      dest.addSubtree substs.getOrQuit(s)
+    elif relations.hasKey(s):
       let r = relations.getOrQuit(s)
       if r in byAddr:
         dest.copyIntoKind HderefX, c.info:
@@ -624,6 +627,13 @@ proc inlineIteratorBodyFir(e: var EContext; dest: var TokenBuf;
   else:
     takeTree(dest, c)
 
+proc markedLocation(arg: Cursor): Cursor =
+  ## The `loc` of an argument `(hderef (haddr loc))`, else nil: the loop asks
+  ## for the caller's location, not its value (`finalir.markLocationArgs`).
+  result = default(Cursor)
+  if arg.exprKind == HderefX and arg.childCursor.exprKind == HaddrX:
+    result = arg.childCursor.childCursor
+
 proc emitCoroForFir(e: var EContext; dest: var TokenBuf; forStmt: ForStmt) =
   ## A `for` over a closure iterator becomes a `corofor`. `break` and
   ## `continue` are already `jmp`s, so no block is needed.
@@ -666,7 +676,11 @@ proc emitCoroForFir(e: var EContext; dest: var TokenBuf; forStmt: ForStmt) =
   dest.addParLe(callCur.cursorTagId, callCur.info)
   callCur = sub(callCur) # drained below; the close is synthesized
   while callCur.hasMore:
-    dest.takeTree callCur
+    # a coroutine owns its parameters: a mark means nothing here
+    let marked = markedLocation(callCur)
+    if cursorIsNil(marked): dest.copyTree callCur
+    else: dest.copyTree marked
+    skip callCur
   dest.copyIntoKind HaddrX, info:
     dest.addSymUse forLoopVarSym, info
   dest.addParRi() # close iter call
@@ -704,12 +718,32 @@ proc canHaddr(n: Cursor): bool =
   result = n.kind == Symbol or
     (n.kind == TagLit and n.exprKind in {DdotX, HderefX, DerefX, PatX})
 
+proc isSimpleLocation(n: Cursor): bool =
+  ## A variable, or a field, tuple element or constant index of one, possibly
+  ## behind a dereference: cheap to evaluate again, and evaluating it again
+  ## names the same location unless the loop body changes it.
+  var n = n
+  while true:
+    if n.kind == Symbol: return true
+    if n.kind != TagLit: return false
+    let k = n.exprKind
+    if k notin {DotX, DdotX, TupatX, ArratX, AtX, HderefX, DerefX}: return false
+    let isIndex = k in {TupatX, ArratX, AtX}
+    var arg = n.childCursor
+    skip arg # the operand
+    while arg.hasMore:
+      if arg.kind == TagLit or (isIndex and arg.kind == Symbol): return false
+      skip arg
+    inc n
+
 proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
                           iter, iterDecl: Cursor; exit: var IterExit) =
   ## `iter` is at the callee of the iterator call. Its arguments are evaluated
   ## here, once, like those of any call. A bitwise copy is enough: what shares
   ## the caller's storage stays borrowed until the loop ends
-  ## (`contracts_fir.borrowForArgs`).
+  ## (`contracts_fir.borrowForArgs`). The exception are marked arguments, see
+  ## `markedLocation`: nothing is borrowed, so the parameter has to follow
+  ## what the loop body does to the location.
   var iter = iter
   let routine = asRoutine(iterDecl, SkipInclBody)
   var w = createTokenBuf(64)
@@ -719,6 +753,7 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
   inc iter # name
   var relationsMap = initTable[SymId, SymId]()
   var byAddr = initHashSet[SymId]()
+  var substs = initTable[SymId, Cursor]()
   let borrowsFirst = borrowsFirstArg(routine.retType)
   var isFirst = true
   var paramCount = 0
@@ -726,17 +761,29 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
     let param = asLocal(params)
     var typ = param.typ
     let name = param.name
+    let marked = markedLocation(iter)
+    let isMarked = not cursorIsNil(marked)
+    let afterArg = (var a = iter; skip a; a)
+    if isMarked: iter = marked
     if typ.typeKind in {TypedescT, StaticT}:
       # Compile-time parameter: no local, the backend has no type for it.
       if iter.kind == Symbol:
         relationsMap[name.symId] = iter.symId
-      skip iter
+      iter = afterArg
+      skip params
+      continue
+    let byValue = typ.typeKind in {MutT, OutT, LentT, SinkT}
+    if isMarked and not byValue and isSimpleLocation(iter):
+      # written out at every use
+      substs[name.symId] = iter
+      iter = afterArg
+      isFirst = false
       skip params
       continue
     let newName = pool.symId("`lf." & $e.instId)
     inc e.instId
-    if isFirst and borrowsFirst and canHaddr(iter) and
-        typ.typeKind notin {MutT, OutT, LentT, SinkT} and not isViewType(typ):
+    if (isMarked or (isFirst and borrowsFirst and canHaddr(iter))) and
+        not byValue and not isViewType(typ):
       # The loop variable points into the argument itself, not into a copy. A
       # copied view still points to the same elements.
       w.addParLe CursorS, name.info
@@ -752,12 +799,13 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
     else:
       createDecl(e, w, newName, typ, iter, name.info,
                  if constructsValue(iter): VarS else: CursorS, needsAddr=false)
+    iter = afterArg
     relationsMap[name.symId] = newName
     isFirst = false
     inc paramCount
     skip params
   var body = routine.body
-  replaceSymbol(e, w, body, relationsMap, byAddr)
+  replaceSymbol(e, w, body, relationsMap, byAddr, substs)
   w.addParRi()
 
   # Fresh names for what the body declares, but not for the parameter

@@ -97,6 +97,7 @@ type
     goal: Goal
     bitCastsInBackend: bool  ## the backend reinterprets a cross-family `cast`
                              ## itself (arkham: `movq`), so it stays a `cast`
+    lateIterArgs: bool       ## see `lowerExprs`
     ptrSize: int
     inRoutine: bool
     hoisted: TokenBuf ## a routine's `.global`/`.threadvar`s, lowered along with
@@ -1234,7 +1235,7 @@ proc trIterArgs(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Targ
     while n.hasMore:
       let typ = getType(c.typeCache, n, {SkipAliases})
       if typ.typeKind in {IntT, UIntT, FloatT, BoolT, CharT, EnumT, HoleyEnumT,
-                          RangetypeT} and isMutableRead(c, n):
+                          RangetypeT} and not c.lateIterArgs and isMutableRead(c, n):
         let info = n.info
         let declType = getType(c, n)
         var value = initTarget(IsEmpty)
@@ -1761,7 +1762,10 @@ proc preRegisterRoutines(c: var Context; n: Cursor) =
           skip h
     skip it
 
-proc lowerExprs*(pass: var Pass; goal: Goal; bitCastsInBackend = false) =
+proc lowerExprs*(pass: var Pass; goal: Goal; bitCastsInBackend = false;
+                 lateIterArgs = false) =
+  ## `lateIterArgs`: leave an iterator's scalar arguments in the `for`, for
+  ## `{.feature: "legacyBorrows".}`.
   ## `bitCastsInBackend`: a cast between an integer and a float type is a bit
   ## reinterpretation that only the C backend has to spell as `copyMem` — a C
   ## cast would convert the value. A backend with its own bit-cast keeps the
@@ -1771,7 +1775,8 @@ proc lowerExprs*(pass: var Pass; goal: Goal; bitCastsInBackend = false) =
   # `finalir` and again as `xelim_final`, and restarting from 0 would mint
   # colliding `\`x.<n>` names within one function.
   var c = Context(counter: pass.nextTemp, typeCache: createTypeCache(pass.bits), thisModuleSuffix: pass.moduleSuffix, goal: goal,
-                  bitCastsInBackend: bitCastsInBackend, ptrSize: pass.bits div 8,
+                  bitCastsInBackend: bitCastsInBackend,
+                  lateIterArgs: lateIterArgs, ptrSize: pass.bits div 8,
                   hoisted: initTokenBuf())
   c.typeCache.openScope()
   assert n.stmtKind == StmtsS, $n.kind
