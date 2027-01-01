@@ -6,9 +6,9 @@
 
 ## Path handling and `exec` like features as `sem.nim` needs it.
 
-from std / strutils import multiReplace, startsWith, split, strip
+from std / strutils import multiReplace, replace, startsWith, split, strip
 from std / algorithm import sort
-import std / [tables, sets, os, envvars, syncio, formatfloat, assertions, dirs, paths, times]
+import std / [tables, sets, os, envvars, syncio, formatfloat, assertions, dirs, files, paths, times]
 from std / osproc import execCmd, execCmdEx, startProcess, waitForExit, close,
   poParentStreams
 
@@ -1171,6 +1171,9 @@ proc runProgram(file: string; nimcachePath, stdcachePath, stdcacheRoot: string; 
 const
   writeNifModuleSuffix* = "wriwhv7qv"
 
+func evalCacheDir(nimcache, module: string): string =
+  nimcache / module & ".eval"
+
 func evalCacheDir*(c: SemContext): string =
   ## The nimcache of the builds that compile-time evaluation in this module
   ## runs, one per module, beside its other artifacts (as a macro plugin's
@@ -1179,7 +1182,49 @@ func evalCacheDir*(c: SemContext): string =
   ## building too: two modules evaluating at once both hexed a module they
   ## import, into the same `.x.nif`. Here only this module's nimsem writes,
   ## and it evaluates one expression at a time.
-  c.g.config.nifcachePath / c.thisModuleSuffix & ".eval"
+  evalCacheDir(c.g.config.nifcachePath, c.thisModuleSuffix)
+
+func evalOutputFile*(evalCache, srcName: string): string =
+  ## Where the program `srcName`, built in `evalCache`, writes its result.
+  evalCache / srcName.addFileExt(".out.nif")
+
+proc evalOutputLit(evalCache, srcName: string): string =
+  ## The string literal by which a program names its output file, as its
+  ## `.p.nif` spells it.
+  var b = createTokenBuf(2)
+  b.addStrLit toAbsolutePath(evalOutputFile(evalCache, srcName))
+  result = toString(b, false).strip
+
+proc reuseEval(c: SemContext; evalCache, srcName, prog: string): string =
+  ## The result file of the same evaluation in a build that waits for this
+  ## one, "" if there is none. This build is then the build of an evaluation's
+  ## program, which imports this module, and it checks the module again, in its
+  ## own nimcache. The build around it finished the module before it began to
+  ## check the one that evaluates. Without this, every module of an import
+  ## chain evaluated the constants of all modules below it again, and each of
+  ## these evaluations did so too (nim-lang/nimony#3810).
+  ##
+  ## The program must be the same but for the name of its output file. The
+  ## modules it imports are then the same too: both builds have the same
+  ## sources and options.
+  result = ""
+  let ownLit = evalOutputLit(evalCache, srcName)
+  for outer in c.g.config.evaluated:
+    if result.len == 0:
+      let outerCache = evalCacheDir(outer, c.thisModuleSuffix)
+      let outerProg = outerCache / srcName.addFileExt(".p.nif")
+      let outerResult = evalOutputFile(outerCache, srcName)
+      try:
+        if os.fileExists(outerResult) and os.fileExists(outerProg) and
+            readFile(outerProg) == prog.replace(ownLit, evalOutputLit(outerCache, srcName)):
+          result = outerResult
+      except:
+        discard "not readable: evaluate it here"
+
+proc loadEvalResult(dest: var TokenBuf; outfile: string) =
+  var r = rd.open(outfile)
+  parse(r, dest)
+  rd.close(r)
 
 proc runEval*(c: var SemContext; dest: var TokenBuf; srcName: string; src: TokenBuf;
                usedModules: HashSet[string]; sourceDir = ""): string =
@@ -1201,13 +1246,19 @@ proc runEval*(c: var SemContext; dest: var TokenBuf; srcName: string; src: Token
   let isStd = c.g.config.stdcachePath.len > 0 and
               c.g.config.nifcachePath == c.g.config.stdcachePath
   let progfile = evalCache / srcName.addFileExt(".p.nif")
+  let outfile = evalOutputFile(evalCache, srcName)
+  let prog = toString(src, true)
   try:
+    let known = reuseEval(c, evalCache, srcName, prog)
+    if known.len > 0:
+      loadEvalResult dest, known
+      return ""
     createDir(path(evalCache))
     # The program is the input of its build's nimsem node, and that node
     # writes its `.s.idx.nif`; an index written here would be an output newer
     # than this input, and the edited program would never be checked again.
     # Unchanged, it keeps its mtime, so its build has nothing to redo.
-    writeFileIfChanged(progfile, toString(src, true))
+    writeFileIfChanged(progfile, prog)
 
     # Write the .p.deps.nif file so that `nimony s` can find the imports:
     # the module's own and `std/writenif`, which the program reports its
@@ -1245,6 +1296,12 @@ proc runEval*(c: var SemContext; dest: var TokenBuf; srcName: string; src: Token
     # the modules waiting for this build, ours included (`c.commandLineArgs`
     # forwards the ones further out)
     evalArgs.add "--evaluating:" & c.thisModuleSuffix
+    if not isStd and c.cycleGroup.len == 0:
+      # Every module this one imports is finished in this build's nimcache,
+      # and so are its evaluations. Not so for the other members of a
+      # `{.cyclic.}` group, nor for `std/writenif`'s imports in the stdlib
+      # cache, which the build around this one may be checking right now.
+      evalArgs.add "--evaluated:" & c.g.config.nifcachePath
     let nativeEval = c.g.config.isDefined("nimNativeBackend")
     if nativeEval:
       evalArgs.add "--native"
@@ -1256,11 +1313,11 @@ proc runEval*(c: var SemContext; dest: var TokenBuf; srcName: string; src: Token
     if exitCode != 0:
       # `execCmdEx` ends every line it read with a newline, the last one too
       result = output.strip(leading = false)
+      # A program that raised leaves a part of a result, one that did not
+      # compile an older program's: neither is one for `reuseEval`.
+      if os.fileExists(outfile): removeFile(path(outfile))
     else:
-      let outfile = evalCache / srcName.addFileExt(".out.nif")
-      var r = rd.open(outfile)
-      parse(r, dest)
-      rd.close(r)
+      loadEvalResult dest, outfile
       result = ""  # success: caller interprets "" as no error
   except:
     result = "I/O error while evaluating " & srcName

@@ -212,6 +212,12 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     # which evaluates for nothing outside it.
     config.evaluating.incl val
     forwardArgHost = false
+  of "evaluated":
+    # internal: `runEval` passes the nimcache of the build the evaluation is
+    # part of, whose finished evaluations this build can take
+    # (`semos.reuseEval`). Forwarded like `--evaluating`.
+    config.evaluated.add val
+    forwardArgHost = false
   of "stdcache":
     # the root of the stdlib caches (`deps.stdCacheDir`); empty = the default
     # one. Never forwarded: forwarded args are split at spaces, so each
