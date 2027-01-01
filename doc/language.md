@@ -2305,6 +2305,73 @@ If the size of the target type is larger than the size of the source type,
 the remaining memory is zeroed.
 
 
+### Pointer casts and aliasing
+
+The optimizer assumes that pointers respect their types. This is stricter than
+what other systems programming languages do, and it is what lets loops be vectorized or turned
+into `zeroMem`/`copyMem` without runtime checks. A program that breaks these
+rules with a pointer cast can be miscompiled at `--opt:speed`.
+
+A `ptr T`, a `ptr UncheckedArray[T]` (and an `openArray[T]`) is
+assumed to point to storage that really holds a `T`:
+
+- A store through it can only change locations of its own scalar type.
+  Width and signedness both matter: `int32` aliases neither `int64` nor
+  `uint32`, and a float never aliases an integer. `char`, `bool` and `uint8`
+  are three different types. One-byte types are not special: a
+  store through a `ptr byte` changes only `byte`s.
+- An element of a `ptr UncheckedArray[T]` is always an array element. A store
+  to `p[i]` can change another array element, or whatever some other pointer
+  points to (`addr a[i]` points to an element), but never a plain variable
+  or an object field that is not itself an element.
+
+#### Casts from untyped pointer
+
+Two pointer casts give a pointer that respects
+its type:
+
+- `cast[ptr T](p)` or `cast[ptr UncheckedArray[T]](p)` where `p` is an untyped
+  `pointer`. This is memory getting its type, as with `alloc` or `realloc`.
+- An array, or one of its elements, seen as an unchecked array of its own
+  element type: `cast[ptr UncheckedArray[T]](addr a)` or
+  `cast[ptr UncheckedArray[T]](addr a[i])` for `a: array[N, T]`, which is what
+  `toOpenArray` does.
+
+#### Punning casts
+
+Any other cast to a pointer type *puns*: a cast from an
+integer (address arithmetic such as `cast[ptr T](cast[uint](p) + 8)`) or
+from a pointer to a different type (`cast[ptr UncheckedArray[byte]](addr obj)`).
+Within the routine that performs it, the optimizer follows such a pointer
+through local variables. An access through a punned pointer, and any store
+that might meet one, loses the second rule: an element of a punned
+`ptr UncheckedArray[T]` may be a plain variable or an object field. The first
+rule still holds: a punned `ptr UncheckedArray[byte]` changes only `byte`s,
+so viewing an object as bytes and writing them leaves the optimizer free to
+keep the object's `int` fields in registers.
+
+A punned pointer is only tracked inside
+the routine that creates it, and that includes routines inlined into it.
+Once it leaves the routine (returned from it, stored into memory, or passed
+to a call), it is trusted to respect its type. A routine that type-puns must
+restore type safety before it returns, as `alloc` does. In particular, do not
+hand a punned pointer and the object it aliases together to code that reads
+one while writing the other:
+
+  ```nim
+  proc view(o: var Obj): ptr UncheckedArray[byte] =
+    cast[ptr UncheckedArray[byte]](addr o)   # punning
+
+  proc fill(p: ptr UncheckedArray[byte]; o: ptr Obj) =
+    var i = 0
+    while i < o.len:                         # `o.len` may be read only once:
+      p[i] = 0                               # a byte element store cannot
+      inc i                                  # change an `int` field
+
+  fill(view(obj), addr obj)                  # breaks the contract
+  ```
+
+
 ### The addr operator
 
 The `addr` operator returns the address of an l-value. If the type of the

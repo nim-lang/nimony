@@ -171,6 +171,7 @@ proc runOne(input, output: string; verify, stats: bool; target: Target) =
   if stats:
     var parts: seq[string] = @[]
     if st.intermodChanged > 0: parts.add "inliner=" & $st.intermodChanged
+    if st.vectorized > 0: parts.add "vectorized=" & $st.vectorized
     echo "  ", extractFilename(input), ": ", st.procs, " procs, ",
          st.bodies, " bodies",
          (if parts.len > 0: "  [" & parts.join(" ") & "]" else: "")
