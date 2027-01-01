@@ -2308,24 +2308,26 @@ the remaining memory is zeroed.
 ### Pointer casts and aliasing
 
 The optimizer assumes that pointers respect their types. This is stricter than
-C's strict-aliasing rule, and it is what lets loops be vectorized or turned
-into `memset`/`memcpy` without runtime checks. A program that breaks these
+what other systems programming languages do, and it is what lets loops be vectorized or turned
+into `zeroMem`/`copyMem` without runtime checks. A program that breaks these
 rules with a pointer cast can be miscompiled at `--opt:speed`.
 
-**The rules.** A `ptr T`, a `ptr UncheckedArray[T]` (and an `openArray[T]`) is
+A `ptr T`, a `ptr UncheckedArray[T]` (and an `openArray[T]`) is
 assumed to point to storage that really holds a `T`:
 
 - A store through it can only change locations of its own scalar type.
   Width and signedness both matter: `int32` aliases neither `int64` nor
   `uint32`, and a float never aliases an integer. `char`, `bool` and `uint8`
-  are three different types. Unlike in C, one-byte types are not special: a
+  are three different types. One-byte types are not special: a
   store through a `ptr byte` changes only `byte`s.
 - An element of a `ptr UncheckedArray[T]` is always an array element. A store
   to `p[i]` can change another array element, or whatever some other pointer
   points to (`addr a[i]` points to an element), but never a plain variable
   or an object field that is not itself an element.
 
-**Casts that keep the rules.** Two pointer casts give a pointer that respects
+#### Casts from untyped pointer
+
+Two pointer casts give a pointer that respects
 its type:
 
 - `cast[ptr T](p)` or `cast[ptr UncheckedArray[T]](p)` where `p` is an untyped
@@ -2335,7 +2337,9 @@ its type:
   `cast[ptr UncheckedArray[T]](addr a[i])` for `a: array[N, T]`, which is what
   `toOpenArray` does.
 
-**Punning casts.** Any other cast to a pointer type *puns*: a cast from an
+#### Punning casts
+
+Any other cast to a pointer type *puns*: a cast from an
 integer (address arithmetic such as `cast[ptr T](cast[uint](p) + 8)`) or
 from a pointer to a different type (`cast[ptr UncheckedArray[byte]](addr obj)`).
 Within the routine that performs it, the optimizer follows such a pointer
@@ -2346,7 +2350,7 @@ rule still holds: a punned `ptr UncheckedArray[byte]` changes only `byte`s,
 so viewing an object as bytes and writing them leaves the optimizer free to
 keep the object's `int` fields in registers.
 
-**The contract for code that puns.** A punned pointer is only tracked inside
+A punned pointer is only tracked inside
 the routine that creates it, and that includes routines inlined into it.
 Once it leaves the routine (returned from it, stored into memory, or passed
 to a call), it is trusted to respect its type. A routine that type-puns must
