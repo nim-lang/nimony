@@ -63,7 +63,7 @@ Options:
   --strict                 reject ill-typed Leng: an operand whose integer type
                            differs from what its node states (Leng has no implicit
                            integer conversion; see core/lengcheck.nim)
-  --reloadable             linux/amd64, macosx/arm64: a proc with a loop saves all
+  --reloadable             linux/amd64, windows/amd64, macosx/arm64: a proc with a loop saves all
                            registers a body could need, so that `nifexec` can put a
                            changed loop in the place of one that runs
   -a:arch, --arch:arch     legacy combined form: arm64 | x64 | linux_arm64 |
@@ -173,7 +173,8 @@ proc run(input, output, arch: string; board: layout.Layout; crt: bool;
   let code = case arch
              of "x64", "x86_64", "amd64": generateX64(buf, input, tags, crtEntry = crt, facts = facts, strict = strict,
                                                          reloadable = reloadable)
-             of "win_x64", "windows_x64": generateX64(buf, input, tags, windows = true, crtEntry = crt, facts = facts, strict = strict)
+             of "win_x64", "windows_x64": generateX64(buf, input, tags, windows = true, crtEntry = crt, facts = facts, strict = strict,
+                                                         reloadable = reloadable)
              of "freebsd_x64": generateX64(buf, input, tags, crtEntry = crt, freebsd = true, facts = facts, strict = strict)
              of "efi_x64": generateX64(buf, input, tags, efi = true, facts = facts, strict = strict)
              of "elf_x64": generateX64(buf, input, tags, freestanding = true, facts = facts, strict = strict)
@@ -254,8 +255,8 @@ proc main() =
     discard findCpuExtension("zbb", ext)
     quit("arkham: --cpuExtension:" & ext.name &
          " is only valid for target CPU " & ext.cpu, QuitFailure)
-  if reloadable and arch notin ["x64", "x86_64", "amd64", "arm64", "aarch64", ""]:
-    quit("arkham: --reloadable is only supported for linux/amd64 and macosx/arm64", QuitFailure)
+  if reloadable and arch notin ["x64", "x86_64", "amd64", "win_x64", "windows_x64", "arm64", "aarch64", ""]:
+    quit("arkham: --reloadable is only supported for linux/amd64, windows/amd64 and macosx/arm64", QuitFailure)
   run(input, output, arch, board, crt, facts, strict, zbb, reloadable)
   when defined(arkhamTempDbg): dumpTempStats()
 

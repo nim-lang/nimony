@@ -538,6 +538,12 @@ proc setupTlsWin(ctx: var GenContext) =
   ## self-pointer) and every real tvar sits where its `lea` says it does.
   if not ctx.target.win64Abi or ctx.tlsOffset == 0: return
   if ctx.winTlsIndexSym == nil: return
+  if ctx.live.patching:
+    # Every thread has its block, and a new one gets it from the template of the image.
+    if ctx.tlsInits.len > 0:
+      ctx.live.problems.add "a new thread-local variable with an initial value needs a restart " &
+                            "on Windows"
+    return
   ctx.winTlsTemplate = newSeq[byte]((ctx.tlsOffset + 15) and not 15)
   for it in ctx.tlsInits:
     for i in 0 ..< it.size:
@@ -748,16 +754,19 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
     ctx.target.imageBase = imageBase
 
   if liveState.len > 0:
-    let supported = (ctx.target.cpu == Cpu.Amd64 and ctx.target.os == TargetOS.Linux) or
+    let supported = (ctx.target.cpu == Cpu.Amd64 and
+                     (ctx.target.os == TargetOS.Linux or
+                      (ctx.target.format == ImageFormat.Pe and not ctx.target.efiApp))) or
                     (ctx.target.cpu == Cpu.Arm64 and ctx.target.format == ImageFormat.MachO)
     if not supported or ctx.emitObj:
-      quit "nifasm: --live-state is only supported for a Linux x86-64 or macOS arm64 executable"
+      quit "nifasm: --live-state is only supported for a Linux or Windows x86-64 or macOS arm64 executable"
     if livePatch:
       ctx.live = load(liveState)
-      ctx.target.imageBase = ctx.live.textNext
+      if ctx.target.format != ImageFormat.Pe: ctx.target.imageBase = ctx.live.textNext
       ctx.bssOffset = ctx.live.dataNext
       ctx.tlsOffset = ctx.live.tlsUsed
-      ctx.tlsBlockSym.size = ctx.live.tlsBlockOff
+      if ctx.target.format == ImageFormat.Pe: ctx.winTlsIndexSym.size = ctx.live.tlsBlockOff
+      else: ctx.tlsBlockSym.size = ctx.live.tlsBlockOff
     else:
       ctx.live = LiveState(enabled: true, path: liveState)
   elif livePatch:
@@ -864,7 +873,9 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
     of ImageFormat.MachO:
       writeMachO(ctx, outfile)
     of ImageFormat.Pe:
-      writeExe(ctx, outfile.changeFileExt(if ctx.target.efiApp: "efi" else: "exe"))
+      # A patch is no image, its name is taken as it is.
+      writeExe(ctx, if ctx.live.patching: outfile
+                    else: outfile.changeFileExt(if ctx.target.efiApp: "efi" else: "exe"))
     of ImageFormat.Firmware:
       writeFirmware(ctx, outfile, memMap)
   # Close all foreign-module readers

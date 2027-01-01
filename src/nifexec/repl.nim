@@ -20,8 +20,9 @@
 ##   get what `replMove` makes of the old ones, see `replvars`.
 ## * Everything else becomes the body of `replStep`, which the program calls once.
 
-import std / [os, osproc, posix, sets, streams, strutils, syncio, tables, terminal]
-import replvars, interrupt
+import std / [os, osproc, sets, streams, strutils, syncio, tables, terminal]
+import replvars, interrupt, ctrlc
+when not defined(windows): import std / posix
 
 const
   Done = "\4"   ## printed by the program when it wants the next input
@@ -82,11 +83,27 @@ type
 
 var versions = 0          ## A failed input may have left something of its version in the program.
 
-var program: Pid = 0      ## `nifexec run`, 0 if there is none
+var program = 0           ## the process id of `nifexec run`, 0 if there is none
+var interrupts = 0
 
-proc onInterrupt(sig: cint) {.noconv.} =
-  ## Ctrl-C ends what the program does, not the REPL. A terminal sends it to both.
-  if program != 0: discard kill(program, SIGINT)
+proc onInterrupt() {.nimcall, gcsafe, raises: [].} =
+  ## Ctrl-C ends what the program does, not the REPL. A terminal sends it to both, and
+  ## there is no other way to get one on Windows.
+  inc interrupts
+  when not defined(windows):
+    if program != 0: discard kill(Pid(program), SIGINT)
+
+proc readInput(line: var string): bool =
+  ## Ctrl-C at the prompt gives up the line. On Windows that looks like the end of the input.
+  let before = interrupts
+  result = readLine(stdin, line)
+  when defined(windows):
+    if not result:
+      sleep 50                 # it arrives in another thread
+      if interrupts != before:
+        line = ""
+        echo ""
+        result = true
 
 proc tool(name: string): string = getAppDir() / name
 
@@ -370,8 +387,8 @@ proc source(m: Module; step: string; change = Change(); isShown = false): string
     result.add "type\n"
     for (old, _) in change.types: result.add indent(old.text, 2) & "\n"
     for t in m.types: result.add indent(t.text, 2) & "\n"
-    for t in m.types:
-      if t.version > 0 and not isShown: result.add "  " & t.alias & "\n"
+    if not isShown:
+      for t in m.types: result.add t.alias
   for (old, _) in change.vars: result.add old.declaration
   for v in m.vars:
     if v.isOld and v.isKnown: result.add v.declaration
@@ -416,11 +433,13 @@ proc errors(o: string): string =
 proc launch(r: var Repl): (int, string) =
   let (o, code) = execCmdEx(r.buildCmd)
   if code != 0: return (1, o)
-  for f in walkFiles(r.dir / "nimcache" / "n" / "*" / "*.asm.nif"):
-    if f.extractFilename == f.parentDir.extractFilename & ".asm.nif": r.nif = f
+  # The main module is the one whose directory has its name.
+  for _, d in walkDir(r.dir / "nimcache" / "n"):
+    let f = d / d.extractFilename & ".asm.nif"
+    if fileExists(f): r.nif = f
   r.p = startProcess(tool"nifexec", args = ["run", "--repl", "--build:" & r.buildCmd, r.nif],
                      options = {poStdErrToStdOut})
-  program = Pid(r.p.processID)
+  program = r.p.processID
   result = (0, "")
 
 proc waitForProgram(r: var Repl): bool =
@@ -577,14 +596,14 @@ proc eval(r: var Repl; input: string) =
 proc repl*() =
   var r = Repl(dir: getTempDir() / "nimony-repl-" & $getCurrentProcessId())
   createDir r.dir
-  signal(SIGINT, onInterrupt)
+  onCtrlC(onInterrupt)
   let interactive = isatty(stdin)
   if interactive: echo "Nimony. An empty line ends a block. :source shows the module, :quit ends."
   var line = ""
   while true:
     if interactive: stdout.write ">>> "
     flushFile stdout
-    if not readLine(stdin, line): break
+    if not readInput(line): break
     if line.strip.len == 0: continue
     case line.strip
     of ":quit", ":q": break
@@ -597,7 +616,7 @@ proc repl*() =
       while true:
         if interactive: stdout.write "... "
         flushFile stdout
-        if not readLine(stdin, line) or line.strip.len == 0: break
+        if not readInput(line) or line.strip.len == 0: break
         input.add "\n" & line
     eval r, input
   if r.p != nil:

@@ -41,7 +41,7 @@ First what happens in a reload:
 | | |
 |---|---|
 | `01-clock` | the count goes on, only what is shown changes |
-| `02-garden` | a type gets new fields, the values stay |
+| `02-garden` | a type gets new fields, which is refused: the program runs on as it was |
 | `03-voices` | two versions side by side, each changed on its own |
 | `04-promise` | an order that has begun is finished by its old recipe |
 | `05-refused` | two reloads that fail, and the program runs on |

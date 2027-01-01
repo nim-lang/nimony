@@ -21,7 +21,7 @@ import std / [tables, sets, algorithm, syncio]
 import nifcore
 import core / [context, sem, cursors, diagnostics, typesem, 
                emit, tags, model, tagconv, decls, stackslots, relocs,
-               buffers, livestate, liveuses]
+               buffers, livestate, livecalls]
 import image/dwarf                    # ProcUnwind: the per-proc CFI record
 import x64/encoder as x86
 import arm64/encoder as arm64
@@ -108,32 +108,6 @@ proc scanStackArgArea(n: var Cursor; ctx: var GenContext; scope: sink Scope; acc
       scanStackArgArea(n, ctx, scope, acc, locals)
   else:
     inc n
-
-proc clearSpare(ctx: var GenContext; room, first, last: int) =
-  ## Fill the room before a loop with stores of 0 to these bytes of the frame, and a jump
-  ## over what is left of it. Neither the flags nor a register that is in use changes.
-  var code = default(typeof(ctx.buf.data))
-  var size = 0
-  if ctx.target.cpu == Cpu.Arm64:
-    size = LiveClearA64
-    if last > first:
-      arm64.emitAddImmShifted12(code, arm64.X16, arm64.SP, uint16(first shr 12))
-      arm64.emitAddImm(code, arm64.X16, arm64.X16, uint16(first and 0xFFF))
-      for i in 0 ..< (last - first) div 16:
-        code.addUint32 0xA9007E1F'u32 or (uint32(2 * i) shl 15)     # stp xzr, xzr, [x16, #16*i]
-    let left = size - code.len
-    if left > 0: code.addUint32 0x14000000'u32 or uint32(left div 4)
-  else:
-    size = LiveClearX64
-    for at in countup(first, last - 8, 8):
-      for b in [0x48'u8, 0xC7, 0x84, 0x24]: code.add b             # mov qword [rsp+at], 0
-      code.addt32 int32(at)
-      code.addt32 0'i32
-    let left = size - code.len
-    if left > 0:
-      code.add 0xE9'u8
-      code.addt32 int32(left - 5)
-  for i in 0 ..< code.len: ctx.buf.data[room + i] = code[i]
 
 proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
   let oldScope = ctx.scope
@@ -296,7 +270,7 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
       ctx.reservedArgArea = maxArgs
       ctx.slots.stackSize = max(ctx.slots.stackSize, maxArgs)
 
-    if ctx.live.enabled: beginUses ctx, decl, sym.name
+    if ctx.live.enabled: beginCalls ctx, sym.name
 
     # Emit the body — the `(stmts …)` child — and skip the signature sections
     # (already consumed in pass1). The `while hasMore` is bounded by the proc's
@@ -315,7 +289,7 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
       else:
         skip n
 
-  if ctx.live.enabled: endUses ctx, decl
+  if ctx.live.enabled: endCalls ctx
 
   # Check that all declared cfvars were used exactly once
   var syms = move ctx.scope.syms   # iterated as a local: it is reached through a `ref`
@@ -345,7 +319,6 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
     if ctx.loops[k].owner.len > 0: break
     ctx.loops[k].owner = ctx.unwind[^1].name
     ctx.loops[k].frame = $alignedStackSize & "/" & $ctx.reservedArgArea
-    clearSpare ctx, ctx.loops[k].room, (peakStackSize + frameAlign - 1) and not (frameAlign - 1), alignedStackSize
   let isA64 = ctx.target.cpu == Cpu.Arm64
   let isM = ctx.target.cpu == Cpu.CortexM
   var deadFrameAdjusts: seq[int] = @[]   ## frame `add`/`sub` halves that patch to #0

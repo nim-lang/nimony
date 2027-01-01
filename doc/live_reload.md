@@ -10,7 +10,7 @@ globals and the heap stay as they are, the code is replaced.
 
 `reload` prints what happened and exits with 0 (applied), 3 (refused) or 1 (the
 build failed). In the last two cases the program runs on, unchanged. It works on
-Linux x86-64 and macOS arm64.
+Linux x86-64, Windows x86-64 and macOS arm64.
 
 The machine that runs the program needs neither the source nor a compiler, only `nifexec`
 and `nifasm`. Build elsewhere, for the same system, and copy the `.asm.nif`, `.c.nif` and
@@ -59,38 +59,22 @@ neither root nor a debugger entitlement is involved. There `nifexec` ends the pr
 when it is terminated itself, but cannot do so when it is killed with `SIGKILL`. It
 also turns address randomization off for the program.
 
-## Types with new fields
+On Windows it writes to the memory of the program, which ends together with `nifexec`.
 
-A global keeps its value when its object type, or the type of an object inside of it,
-gets new fields or another order of fields. It gets a new place that starts with the
-initial value the source gives it; then the fields it had are copied there by name.
-A new field is therefore zeroed, even one of a type that has no nil, unless the
-initial value is a constant. A field that is gone or has another type is refused, and
-so is another type for the elements of an array.
+## Types that change
 
-This is only possible while nobody looks at the old place. `nifasm` records for every
-proc after which instruction it no longer mentions which globals and types.
-`nifexec` stops the program and looks for addresses of the old place in the
-registers, the stacks, the globals and the heap, and for procs that are being
-executed and go on to use it. If there are any it lets the program run on and tries
-again, for up to two seconds; then the reload is refused and says what was in the
-way. A `main` that keeps such a value in a local across its loop is always in the way.
-
-Every word is taken for an address, so a number that looks like one can cause a
-refusal without need. So can what a call that is over left on the stack, with one
-exception: on Linux `nifasm` also records how large the frame of every proc is, and
-return addresses count only where the calls in progress keep theirs. On macOS the
-frames of the system libraries are in between, and all of them count. The search does not know about addresses the program hides, as
-in the low bits of a word, at an address that is not a multiple of 8, or in a file.
-The program is stopped while its memory is read, which takes longer the more it uses.
+A type keeps its layout as long as the program runs. If the fields of an object are others,
+have other types or are in another order, the reload is refused and says what is different.
+The same goes for a global or a thread-local variable that gets another type, and for a type
+that is out of use, as the program can still have values of it. To go on, give the new version
+of the type another name, and convert the values in the code that is reloaded, see
+`examples/live/14-moving`.
 
 ## What a reload does not do
 
-- Outside of the REPL a type may only change while all its values are in globals, see above. If a `ref`,
-  a `seq` or a pointer can lead to one, a changed type is refused: there may be
-  values of it anywhere on the heap, and nothing can find and convert them.
+- Outside of the REPL a type cannot change, see above.
   An alias is not a type: `type State = StateV1` may become `StateV2`, as long as
-  no pointer changes its type with it.
+  no variable and no pointer changes its type with it.
 - An enum may get new values, but the ones it had must keep their ordinals.
 - A class keeps its methods and the classes it inherits from, as an object points to
   the method table its class had when it was made. A method may get another body, and
@@ -127,10 +111,7 @@ The program is stopped while its memory is read, which takes longer the more it 
   changes together with the code it was inlined into; `--opt:none` prevents inlining.
 - A call of a `.passive` proc that is suspended finishes in the version it was
   started in, with the frame of that version, so locals may come and go. That
-  includes one that is queued in the thread pool or waits for the I/O ring. A type
-  that such a call uses cannot change as long as its address is found in memory, and
-  that can be long after it has finished, as memory that is out of use is searched,
-  too. Give the changed type a new name instead: then the old calls keep the old type.
+  includes one that is queued in the thread pool or waits for the I/O ring.
   A loop in such a call stays in the old version, too. It gets the changes if it calls another
   `.passive` proc for each round.
 - There are 4 KB for new thread-local variables. On Linux an initial value other

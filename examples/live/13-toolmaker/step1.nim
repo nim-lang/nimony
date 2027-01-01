@@ -21,7 +21,7 @@ proc learn(op: string): bool =
     let source = readFile(paramStr(2))
     writeFile paramStr(2), source.replace(place, "  of '" & op & "': $(a " & op & " b)\n" & place)
     let (said, code) = execCmdEx(quoteShell(paramStr(1)) & " reload " &
-                                 quoteShell(paramStr(0).changeFileExt("asm.nif")))
+                                 quoteShell(paramStr(0).changeFileExt("").changeFileExt("asm.nif")))
     echo said.splitLines[0]
     result = code == 0
   except: echo "cannot reload"

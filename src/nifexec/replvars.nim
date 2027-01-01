@@ -134,14 +134,9 @@ proc kind*(t: TypeDecl): TypeKind =
   else: OtherType
 
 proc alias*(t: TypeDecl): string =
-  var args = ""
-  if t.params.len > 0:
-    for p in t.params[1 .. ^2].split({',', ';'}):
-      if args.len > 0: args.add ", "
-      args.add p.split(':')[0].strip
-    args = "[" & args & "]"
-  if t.version == 0: return ""
-  result = t.name & t.params & " = " & versioned(t.name, t.version) & args
+  ## Not a type: `nifexec` refuses one that means something else than before.
+  if t.version == 0: ""
+  else: "template " & t.name & ": untyped = " & versioned(t.name, t.version) & "\n"
 
 # --------------------- what the compiler knows about the types ----------------
 

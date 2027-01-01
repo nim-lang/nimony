@@ -19,11 +19,12 @@
 ## one can see it: not directly after a hook or a proc that has to do with memory. That is
 ## no guarantee: what is being assigned at that moment can be lost.
 
-import std / [monotimes, strutils, times, tables]
-import moves
+import std / [monotimes, os, strutils, times, tables]
+import oldcode
 import "../nifasm/core" / livestate
 when defined(linux) and defined(amd64): import child_linux
 elif defined(macosx) and defined(arm64): import child_macos
+elif defined(windows) and defined(amd64): import child_windows
 
 const
   LoopProc* = "replLoop"
@@ -32,18 +33,18 @@ const
 type
   Region = object
     start, stop: uint64
-    name, uses: string
+    name, calls: string
     isOwn: bool               ## a proc of the user, not a hook or an instance of a generic one
   Place = enum
     Idle, Left, WillLeave, NotNow
 
 proc regions(state, module: string; old: seq[OldCode]): seq[Region] =
   result = @[]
-  proc region(name: string; start, stop: uint64; uses: string): Region =
-    Region(start: start, stop: stop, name: name, uses: uses,
+  proc region(name: string; start, stop: uint64; calls: string): Region =
+    Region(start: start, stop: stop, name: name, calls: calls,
            isOwn: name.endsWith("." & module) and name.count('.') == 2 and name[0] != '=')
-  for name, p in load(state).procs: result.add region(name, p.vaddr, p.vaddr + uint64(p.size), p.uses)
-  for o in old: result.add region(o.name, o.start, o.stop, o.uses)
+  for name, p in load(state).procs: result.add region(name, p.vaddr, p.vaddr + uint64(p.size), p.calls)
+  for o in old: result.add region(o.name, o.start, o.stop, o.calls)
 
 proc find(rs: seq[Region]; address: uint64): int =
   for i, r in rs:
@@ -56,10 +57,11 @@ proc isMidway(name: string): bool =
   name.startsWith("=") or name.count('.') > 2 or "alloc" in name.toLowerAscii
 
 proc isSettled(r: Region; address: uint64): bool =
-  ## Is what comes last before `address` something that is complete by itself?
+  ## Is the call that comes last before `address` something that is complete by itself?
+  ## The start of a loop is never in the middle of an assignment.
   var last = ""
   var at = -1
-  for part in r.uses.substr(r.uses.find('|') + 1).split(' '):
+  for part in r.calls.split(' '):
     let colon = part.find(':')
     if colon > 0:
       let e = parseInt(part.substr(0, colon - 1))
@@ -128,7 +130,7 @@ proc leave(c: Child; rs: seq[Region]): Place =
 
 proc interrupt*(c: var Child; state, mainNif: string; old: seq[OldCode]): bool =
   ## True if the program is back in its loop or on its way.
-  let module = mainNif.substr(max(mainNif.rfind('/'), -1) + 1).split('.')[0]
+  let module = mainNif.extractFilename.split('.')[0]
   let rs = regions(state, module, old)
   let start = getMonoTime()
   while true:

@@ -9,39 +9,33 @@
 ## run (`recordLive`) and the patch that replaces its code while it runs
 ## (`writeLivePatch`). See `core/livestate`.
 ##
-## Both are called by `writeElf` once every address is known, so a patch is laid
+## Both are called by the image writers once every address is known, so a patch is laid
 ## out, relocated and relaxed by exactly the code that lays out an executable.
 ##
 ## A patch is a text file of tab-separated lines:
 ##
 ##   w  vaddr  hex         write these bytes
 ##   j  old  new  name     make the proc at `old` jump to `new`
-##   o  old  size  room  new  name
+##   o  old  size  new  name
 ##                         a thread that comes to the start of the loop at `old`, which
-##                         is `size` bytes long, goes on with the one at `new`; whoever is
-##                         in the `room` bytes before it comes there, too
-##   v  old  size  digest  newdigest  name  uses  passive  frame
+##                         is `size` bytes long, goes on with the one at `new`
+##   v  old  size  digest  newdigest  name  calls  passive  frame
 ##                         the version of a proc this patch supersedes; a call in
-##                         progress runs on in the `size` bytes at `old` and may still
-##                         see what `uses` says (`core/liveuses`). Without a
+##                         progress runs on in the `size` bytes at `old`. Without a
 ##                         `newdigest` the program no longer has such a proc.
+##                         `calls`: see `core/livecalls`.
 ##                         `passive`: the `.passive` proc it is a state of, if any.
 ##                         `frame`: where its return address is (`image/framewalk`)
-##   m  old  size  new  from:to:bytes,…  name
-##                         copy these parts of the `size` bytes of a global at `old` to
-##                         `new`, provided that nobody uses the old place any more
-##   d  vaddr              the end of the globals before this patch
-##   c  name               a type with another layout: provided that no proc in
-##                         progress works with a value of the old one
 ##   x  vaddr  name  old   write the address of the dynamically linked `name`; it is
-##                         also at `old` unless that is 0 (macOS)
+##                         also at `old` unless that is 0 (macOS). Windows: `name` is
+##                         `library!proc`
 ##   l  library …  proc    the program will load `proc` from the first of these libraries
 ##                         that there is, and end if it cannot
 ##   n  text               worth telling the user, no reason to refuse
 
 import std / [tables, sets, os, strutils, syncio, hashes]
 import nifcore, nifcoreparse
-import "../core" / [context, sem, livestate, gvarlayout, cursors, liveuses]
+import "../core" / [context, sem, livestate, gvarlayout, cursors, livecalls]
 import dwarf, framewalk, writecommon
 
 include compat2   # canRaise, getOrQuit
@@ -53,19 +47,6 @@ type
 
 proc tagIs(n: Cursor; name: string): bool =
   n.kind == TagLit and n.tags.tagName(n.cursorTagId) == name
-
-proc collectCasts(n: Cursor; casts: var OrderedTable[string, bool]) =
-  ## The `T` of every `cast[ptr T]`.
-  if n.kind != TagLit: return
-  let isCast = n.tagIs("cast")
-  var k = n
-  k.into:
-    if isCast and k.hasMore and (k.tagIs("ptr") or k.tagIs("aptr")):
-      var t = k.childCursor
-      if t.kind == Symbol: casts[liveName(symName(t))] = true
-    while k.hasMore:
-      collectCasts k, casts
-      skip k
 
 proc collectArgs(n: Cursor; res: var seq[string]) =
   ## The string literals that are passed to a proc.
@@ -145,9 +126,8 @@ proc collectRanges(path: string; res: var OrderedTable[string, seq[string]]) =
       skip n
 
 proc collectDecls(a: GenContext; res: var LiveState; aliases: var HashSet[string]) =
-  ## What asm-NIF no longer tells about the types: the values of the enums, which
-  ## names are only another name of a type (an alias or a `distinct`), and what
-  ## the source casts pointers to (arkham adds casts of its own).
+  ## What asm-NIF no longer tells about the types: the values of the enums, and which
+  ## names are only another name of a type (an alias or a `distinct`).
   ##
   ## An enum is a plain integer in asm-NIF, yet a value stored by the running
   ## program changes its meaning when the enum is reordered. The names are still
@@ -182,7 +162,6 @@ proc collectDecls(a: GenContext; res: var LiveState; aliases: var HashSet[string
           elif t.kind == Symbol:
             aliases.incl name
         elif n.tagIs("proc"):
-          collectCasts n, res.casts
           if symName(n.childCursor).startsWith("`ini."): collectComputed n, res.computed
           let binding = bindingOf(symName(n.childCursor))
           if binding.len > 0:
@@ -210,7 +189,8 @@ proc collectDecls(a: GenContext; res: var LiveState; aliases: var HashSet[string
 proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64): LiveState =
   ## Everything named that this run placed.
   result = LiveState(enabled: true, path: a.live.path, bssVaddr: a.live.bssVaddr,
-                     tlsBlockOff: a.tlsBlockSym.size,
+                     tlsBlockOff: (if a.target.format == ImageFormat.Pe: a.winTlsIndexSym.size
+                                   else: a.tlsBlockSym.size),
                      tlsUsed: a.live.tlsUsed,
                      tlsEnd: if a.target.format == ImageFormat.MachO: a.live.tlsEnd
                              else: a.tlsOffset)
@@ -232,7 +212,8 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
       if name notin aliases: result.types[name] = rendered(sym.typ)
     of skGvar:
       # The synthetic ones (`arkham.tls.0`, …) carry no label.
-      if id in a.generatedSymbols and sym.offset != -1:
+      # Neither is the cell with the TLS index, which the loader fills.
+      if id in a.generatedSymbols and sym.offset != -1 and sym != a.winTlsIndexSym:
         let binds = bindingOf(symDecl(a, sym))
         result.gvars[name] = LiveVar(off: sym.size, typ: rendered(sym.typ), binds: binds)
         if binds.len == 0: result.started[name] = bodyDigest(digester, symDecl(a, sym))
@@ -241,11 +222,17 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
         result.tvars[name] = LiveVar(off: sym.offset, typ: rendered(sym.typ))
     of skProc:
       if labelPos.hasKey(sym.offset):
+        let body = bodyDigest(digester, symDecl(a, sym))
+        var uses = ""
+        for id in digester.uses.keys:
+          if uses.len > 0: uses.add ' '
+          uses.add liveName(a.nameOf(id))
         result.procs[name] = LiveProc(vaddr: codeVaddr + uint64(labelPos.getOrQuit(sym.offset)),
                                       size: sizes.getOrDefault(name),
-                                      body: bodyDigest(digester, symDecl(a, sym)),
+                                      body: body,
                                       sig: rendered(sym.typ),
-                                      uses: usesOf(a, id, labelPos, labelPos.getOrQuit(sym.offset)),
+                                      uses: uses,
+                                      calls: callsOf(a, id, labelPos, labelPos.getOrQuit(sym.offset)),
                                       frame: frames.getOrDefault(name))
         let own = loops.getOrDefault(name)
         if own.len == digester.loops.len:
@@ -254,7 +241,6 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
             result.procs.getOrQuit(name).loops.add LiveLoop(
               first: first - labelPos.getOrQuit(sym.offset),
               size: labelPos.getOrQuit(a.loops[i].stop) - first,
-              room: first - labelPos.getOrQuit(a.loops[i].enter),
               state: digester.loops[k] & "/" & a.loops[i].frame)
         if name.startsWith("`ini."): result.started[name] = result.procs.getOrQuit(name).body
     else: discard
@@ -267,7 +253,10 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
       result.started[name] = result.started.getOrQuit(name) & "+" & $(!$h)
 
 proc liveArea(a: GenContext): LiveArea =
-  if a.target.format == ImageFormat.MachO: MacLiveArea else: LinuxLiveArea
+  case a.target.format
+  of ImageFormat.MachO: MacLiveArea
+  of ImageFormat.Pe: WinLiveArea
+  else: LinuxLiveArea
 
 proc recordLive*(a: var GenContext; labelPos: Table[int, int]; codeVaddr, bssVaddr: uint64) {.canRaise.} =
   a.live.bssVaddr = bssVaddr
@@ -283,8 +272,7 @@ proc usersOf(s: LiveState): Table[string, seq[string]] =
   result = initTable[string, seq[string]]()
   for name, p in s.procs:
     if name.startsWith("`ini."): continue
-    for part in p.uses.substr(p.uses.find('|') + 1).split(' '):
-      let used = part.substr(part.find(':') + 1)
+    for used in p.uses.split(' '):
       if s.gvars.hasKey(used) or s.tvars.hasKey(used): result.mgetOrPut(used, @[]).add name
 
 proc compareUsers(old, new: LiveState; problems: var seq[string]) =
@@ -310,60 +298,31 @@ proc compareUsers(old, new: LiveState; problems: var seq[string]) =
         problems.add "variable `" & name & "` was the one in `" & was[0] & "` and is the one in `" & users[0] &
           "` now, as others with this name came, went or moved. Give a new one a name of its own"
 
-proc compareVars(what: string; old, new: OrderedTable[string, LiveVar]; moves: seq[LiveMove];
-                 problems: var seq[string]) =
+proc compareVars(what: string; old, new: OrderedTable[string, LiveVar]; problems: var seq[string]) =
   for name, v in new:
     if old.hasKey(name) and old.getOrQuit(name).typ != v.typ:
-      var moved = false
-      for m in moves:
-        if m.name == name: moved = true
-      if not moved:
-        problems.add what & " `" & name & "` changed its type: " &
-                     difference(old.getOrQuit(name).typ, v.typ)
+      problems.add what & " `" & name & "` changed its type: " &
+                   difference(old.getOrQuit(name).typ, v.typ)
 
-proc compareTypes(old, new: LiveState; changed, problems: var seq[string]) =
-  ## A type may change when the globals hold all the values of it there are: those
-  ## get moved. What a proc in progress has on its stack is the runner's to check.
-  changed = @[]
+proc compareTypes(old, new: LiveState; problems: var seq[string]) =
+  ## The program can have values of any type, and nothing can find and convert them. So a
+  ## name has to keep its layout, also once it is out of use.
+  const Box = "object{r.00@0: i64; d.00@8: "      # what `ref T` points to
+  var boxes: seq[string] = @[]
+  var found = false
+  template tell(name: string) =
+    problems.add "type `" & name & "` has another layout: " &
+                 difference(old.types.getOrQuit(name), new.types.getOrQuit(name))
   for name, t in new.types:
     # The frames of `.passive` procs are dealt with on their own.
     if not isCoroFrame(name) and old.types.hasKey(name) and old.types.getOrQuit(name) != t:
-      changed.add name
-  if changed.len == 0: return
-  var holders = initOrderedTable[string, string]()    # pointee -> who points to it
-  template look(typ, who: string) =
-    var found = initOrderedTable[string, bool]()
-    pointees typ, found
-    for p in found.keys:
-      if not holders.hasKey(p): holders[p] = who
-  for name, v in old.gvars: look v.typ, "global variable `" & name & "`"
-  for name, v in old.tvars: look v.typ, "thread-local variable `" & name & "`"
-  for name, t in old.types:
-    if not isCoroFrame(name): look t, "type `" & name & "`"
-  const Box = "object{r.00@0: i64; d.00@8: "      # what `ref T` points to
-  var boxed = initOrderedTable[string, bool]()
-  for _, t in old.types:
-    if t.startsWith(Box): boxed[t.substr(Box.len, t.len - 2)] = true
-  var refused = false
-  var boxes: seq[string] = @[]
-  for name in changed:
-    let was = old.types.getOrQuit(name)
-    var why = ""
-    if was.startsWith(Box):
-      boxes.add name
-      continue
-    elif boxed.hasKey(was): why = "the program has a `ref` to it"
-    elif holders.hasKey(name): why = holders.getOrQuit(name) & " points to it"
-    elif old.casts.hasKey(name): why = "the program casts a pointer to it"
-    if why.len > 0:
-      refused = true
-      problems.add "type `" & name & "` changed: " & difference(was, new.types.getOrQuit(name)) &
-                   ". There can be values of it on the heap, as " & why
-  if not refused:
-    for name in boxes:
-      problems.add "type `" & name & "` changed: " &
-                   difference(old.types.getOrQuit(name), new.types.getOrQuit(name)) &
-                   ". The program can have a `ref` to it"
+      if t.startsWith(Box): boxes.add name
+      else:
+        found = true
+        tell name
+  # The name of a box means nothing to the user. It only counts if there is no other.
+  if not found:
+    for name in boxes: tell name
 
 proc compareClasses(old, new: LiveState; problems: var seq[string]) =
   ## An object points to the table its class had when it was made, and the new code
@@ -400,10 +359,9 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
   var new = collectLive(a, labelPos, codeVaddr)
   var problems = old.problems
   renameProcs new, matchProcs(old, new, problems)
-  compareVars("global variable", old.gvars, new.gvars, old.moves, problems)
-  compareVars("thread-local variable", old.tvars, new.tvars, @[], problems)
-  var changed: seq[string] = @[]
-  compareTypes(old, new, changed, problems)
+  compareVars("global variable", old.gvars, new.gvars, problems)
+  compareVars("thread-local variable", old.tvars, new.tvars, problems)
+  compareTypes old, new, problems
   compareClasses old, new, problems
   compareUsers old, new, problems
   # A suspended call holds its frame and the address of the state to go on with.
@@ -433,7 +391,7 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
     if old.procs.hasKey(name):
       let was = old.procs.getOrQuit(name)
       versions.add "v\t" & $was.vaddr & "\t" & $was.size & "\t" & was.body & "\t" &
-                   p.body & "\t" & name & "\t" & was.uses & "\t" & passiveOf(name) & "\t" & was.frame
+                   p.body & "\t" & name & "\t" & was.calls & "\t" & passiveOf(name) & "\t" & was.frame
       var keepsOld = isCoroState(name)
       if keepsOld and was.body != p.body: passive[coroOf(name)] = true
       for f in newFrames:
@@ -446,28 +404,15 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
         for l in was.loops:
           for k in p.loops:
             if l.state == k.state:
-              versions.add "o\t" & $(was.vaddr + uint64(l.first)) & "\t" & $l.size & "\t" & $l.room & "\t" &
-                           $(p.vaddr + uint64(k.first - k.room)) & "\t" & name
+              versions.add "o\t" & $(was.vaddr + uint64(l.first)) & "\t" & $l.size & "\t" &
+                           $(p.vaddr + uint64(k.first)) & "\t" & name
       else:
         notes.add "proc `" & name & "` changed its signature: code that is already " &
                   "running keeps calling the old one"
   for name, was in old.procs:
     if not new.procs.hasKey(name):
       versions.add "v\t" & $was.vaddr & "\t" & $was.size & "\t" & was.body & "\t\t" & name &
-                   "\t" & was.uses & "\t" & passiveOf(name) & "\t" & was.frame
-  for m in old.moves:
-    var parts = ""
-    for (src, dest, size) in m.parts:
-      if parts.len > 0: parts.add ','
-      parts.add $src & ":" & $dest & ":" & $size
-    versions.add "m\t" & $(old.bssVaddr + uint64(m.old)) & "\t" & $m.size & "\t" &
-                 $(old.bssVaddr + uint64(new.gvars.getOrQuit(m.name).off)) & "\t" & parts & "\t" & m.name
-    var note = "global variable `" & m.name & "` has a new layout and keeps its value"
-    for i, f in m.added:
-      note.add (if i == 0: "; new: " else: ", ") & "`" & f & "`"
-    notes.add note
-  versions.add "d\t" & $(old.bssVaddr + uint64(old.dataNext))
-  for name in changed: versions.add "c\t" & name
+                   "\t" & was.calls & "\t" & passiveOf(name) & "\t" & was.frame
   for name, _ in passive:
     notes.add "passive proc `" & name & "` changed: calls that are suspended now finish " &
               "in the old version"
@@ -488,11 +433,7 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
         notes.add "module-level code of `" & name.substr(name.rfind('.') + 1) &
                   "` is not what this program ran when it started, and does not run again"
       else:
-        var moved = false
-        for m in old.moves:
-          if m.name == name: moved = true
-        if not moved:
-          notes.add "global variable `" & name & "` keeps its value: a program that starts gets another one"
+        notes.add "global variable `" & name & "` keeps its value: a program that starts gets another one"
 
   for name, now in new.ranges:
     let was = old.ranges.getOrDefault(name)
@@ -536,7 +477,6 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
     if not new.ranges.hasKey(name): new.ranges[name] = v
   for name, v in old.libs:
     if not new.libs.hasKey(name): new.libs[name] = v
-  for name in old.casts.keys: new.casts[name] = true
 
   new.externs = old.externs
   for (vaddr, name) in imports:

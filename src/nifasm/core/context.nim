@@ -155,19 +155,13 @@ type
     procName*: string
     text*: string        # the node, rendered as NIF (capped, see ListingTextCap)
 
-  ProcUses* = object
-    ## See `core/liveuses`. Positions are labels, which every later pass moves along.
-    loops*: seq[(int, int)]
-    last*: OrderedTable[SymId, int]
-  UsesState* = object
+  CallsState* = object
+    ## See `core/livecalls`. Positions are labels, which every later pass moves along.
     active*: bool                 # inside a proc, and someone wants to know
     id*: SymId
-    loopStart*: int               # -1: not in a loop
-    locals*: Table[SymId, seq[SymId]]    # a proc's own name -> global names in its type
-    pending*: seq[SymId]          # mentioned by the instruction being generated
-    isGlobal*: Table[SymId, bool]
-    current*: ProcUses
-    procs*: Table[SymId, ProcUses]
+    isPending*: bool              # the instruction being generated is one to note
+    pending*: SymId
+    procs*: Table[SymId, seq[(int, SymId)]]
 
   GenContext* = object
     scope*: Scope       # Current (possibly proc-local) lexical scope
@@ -399,10 +393,9 @@ type
                                   # the fixed TEB field `gs:0x58`, spelled as a tvar
                                   # so the existing segment-operand path encodes it
                                   # (`Symbol.gsFixedSlot`).
-    uses*: UsesState
-    loops*: seq[tuple[owner: string, enter, first, stop, room: int, frame: string]]
-                                  # with `--live-state`: the labels of every loop, the
-                                  # position of the room before it (`livestate`), and
+    calls*: CallsState
+    loops*: seq[tuple[owner: string, first, stop: int, frame: string]]
+                                  # with `--live-state`: the labels of every loop and
                                   # the frame of its proc, in the order of the text
     live*: LiveState              # the "execute" step: the running program this
                                   # assembly is for (inert unless `--live-state`)
@@ -661,7 +654,6 @@ proc newGenContext*(mainPool: Pool; baseDir, thisModule: string;
     entryStubOffset: -1,
     winEntryOffset: -1,
     winTlsSites: (-1, -1),
-    uses: UsesState(loopStart: -1),
     symMap: symMap,
     listing: listing.len > 0,
     listingPath: listing,

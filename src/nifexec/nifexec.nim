@@ -19,15 +19,17 @@
 ##
 ## The program itself is not involved: no agent thread, no table of pointers, no
 ## writable code page. It is stopped while it is written to. All a proc contributes
-## is the nop it starts with. How to do that is up to `child_linux` and
-## `child_macos`.
+## is the nop it starts with. How to do that is up to `child_linux`, `child_macos`
+## and `child_windows`.
 
-import std / [tables, os, osproc, posix, strutils, monotimes, times, syncio, dynlib]
-import moves, repl, interrupt
+import std / [tables, os, osproc, strutils, monotimes, times, syncio, dynlib]
+import oldcode, repl, interrupt, ctrlc
+when not defined(windows): import std / posix
 import "../nifasm/image" / framewalk
 when defined(linux) and defined(amd64): import child_linux
 elif defined(macosx) and defined(arm64): import child_macos
-else: {.error: "nifexec is implemented for Linux x86-64 and macOS arm64 only".}
+elif defined(windows) and defined(amd64): import child_windows
+else: {.error: "nifexec is implemented for Linux and Windows x86-64 and macOS arm64 only".}
 
 type
   Patch = object
@@ -37,22 +39,18 @@ type
     loops: seq[Loop]
     old: seq[OldCode]
     current: seq[string]      ## for each of `old`: the digest of the new version, if any
-    moves: seq[Move]
-    types: seq[string]        ## that have another layout
-    dataEnd: uint64           ## of the globals before this patch
     notes: seq[string]
     imports: seq[(uint64, string, uint64)]
     libs: seq[seq[string]]    ## the names of a library to try, then a proc in it
   Loop = object
     ## Who comes to the start of this one goes on with the one that is entered at `next`.
-    ## `enter`: where this one is entered.
-    enter, start, stop, next: uint64
+    start, stop, next: uint64
     generation: int           ## of the version that `next` belongs to
   Session = object
     mainNif, exe, state, patch, request, response, build: string
     old: seq[OldCode]
     loops: seq[Loop]
-    known: Table[uint64, int]        ## start of an old proc -> index in `old`
+    known: Table[uint64, bool]       ## the starts of those in `old`
     current: Table[string, string]   ## proc -> digest of its newest version
     generation: int
     frames: FrameTable               ## all the procs the program has had
@@ -60,7 +58,7 @@ type
 
 proc session(mainNif, build: string): Session =
   let base = mainNif.changeFileExt("").changeFileExt("")
-  Session(mainNif: mainNif, exe: base & ".live", state: base & ".live.state",
+  Session(mainNif: mainNif, exe: base & (when defined(windows): ".live.exe" else: ".live"), state: base & ".live.state",
           patch: base & ".live.patch", request: base & ".live.request",
           response: base & ".live.response", build: build)
 
@@ -74,7 +72,8 @@ proc respond(s: Session; answer: string) =
 proc ended(s: Session; code: int) =
   ## Ends with the exit code of the program, which `quit` would not let exceed 127.
   if fileExists(s.request): respond s, "1\nthe program ended\n"
-  exitnow cint(code)
+  when defined(windows): quit cast[int32](uint32(code))      # all 32 bits of an exception
+  else: exitnow cint(code)
 
 proc wordsInUse(c: Child; s: Session): seq[uint64] =
   ## Of the stacks of all threads.
@@ -86,7 +85,7 @@ proc leaves(s: Session; address: uint64): bool =
   ## From each version one gets to the next one only.
   result = false
   for l in s.loops:
-    if address >= l.enter and address < l.stop:
+    if address >= l.start and address < l.stop:
       if l.generation == s.generation or leaves(s, l.next): return true
 
 proc stillRunning(c: Child; s: Session): tuple[waiting, soon: seq[string]] =
@@ -123,102 +122,25 @@ proc readPatch(s: Session): Patch =
     of "j": result.jumps.add (uint64(parseBiggestUInt(f[1])), uint64(parseBiggestUInt(f[2])))
     of "o":
       let start = uint64(parseBiggestUInt(f[1]))
-      result.loops.add Loop(enter: start - uint64(parseInt(f[3])), start: start,
-                            stop: start + uint64(parseInt(f[2])),
-                            next: uint64(parseBiggestUInt(f[4])), generation: s.generation + 1)
+      result.loops.add Loop(start: start, stop: start + uint64(parseInt(f[2])),
+                            next: uint64(parseBiggestUInt(f[3])), generation: s.generation + 1)
     of "v":
       let start = uint64(parseBiggestUInt(f[1]))
       result.old.add OldCode(start: start, stop: start + uint64(parseInt(f[2])), digest: f[3],
-                             name: f[5], uses: f[6], passive: f[7], frame: f[8],
-                             generation: s.generation)
+                             name: f[5], calls: f[6], passive: f[7], frame: f[8])
       result.current.add f[4]
-    of "m":
-      var m = Move(old: uint64(parseBiggestUInt(f[1])), size: parseInt(f[2]),
-                   new: uint64(parseBiggestUInt(f[3])), name: f[5])
-      for part in f[4].split(','):
-        let p = part.split(':')
-        m.parts.add (parseInt(p[0]), parseInt(p[1]), parseInt(p[2]))
-      result.moves.add m
-    of "c": result.types.add f[1]
-    of "d": result.dataEnd = uint64(parseBiggestUInt(f[1]))
     of "x":
       result.imports.add (uint64(parseBiggestUInt(f[1])), f[2], uint64(parseBiggestUInt(f[3])))
     of "l": result.libs.add f[1 .. ^1]
     of "n": result.notes.add f[1]
     else: die s.patch & ": malformed patch: " & line
-  var index = initTable[uint64, int]()
-  for i, o in result.old: index[o.start] = i
-  for (old, new) in result.jumps: result.old[index[old]].next = new
-
-proc obstacle(c: Child; s: Session; k: var Checker; dataEnd: uint64): tuple[why: string, lasting: bool] =
-  ## Why the globals cannot move now, "" if they can. The child is stopped.
-  ## `lasting`: it is not a proc that will have returned a moment later.
-  result = (onStack(k, registers(c) & wordsInUse(c, s)), false)
-  if result.why.len == 0:
-    for words in writableMemory(c, dataEnd):
-      result.why = if words.len > 0: inMemory(k, words) else: "not all of its memory can be read"
-      if result.why.len > 0:
-        result.lasting = true
-        return
-
-proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var Duration): string =
-  ## Stop the child where the globals can move. What is in the way is mostly a
-  ## proc that will have returned a moment later. `paused` is how long all the
-  ## attempts together held it. Of the reasons a lasting one is told, else the one that
-  ## was in the way most often: at the last attempt it can be a proc that runs for a moment.
-  result = ""
-  var code = p.old
-  for o in s.old:
-    # One that the program no longer had is in the patch, too.
-    var again = false
-    if o.next == 0:
-      for i in 0 ..< p.old.len:
-        if p.old[i].start == o.start:
-          code[i].generation = o.generation
-          again = true
-    if not again: code.add o
-  var k = initChecker(code, p.moves, p.types)
-  let start = getMonoTime()
-  var tries = 0
-  var lasting = ""
-  var reasons = initCountTable[string]()
-  while true:
-    let stopped = getMonoTime()
-    stopAll c
-    if c.ended: return
-    let o = obstacle(c, s, k, p.dataEnd)
-    if o.why.len == 0:
-      paused = paused + (getMonoTime() - stopped)
-      return ""
-    if o.lasting: lasting = o.why
-    reasons.inc o.why
-    result = if lasting.len > 0: lasting else: reasons.largest.key
-    resumeAll c
-    paused = paused + (getMonoTime() - stopped)
-    if (getMonoTime() - start).inMilliseconds > 2000: return
-    inc tries
-    let next = getMonoTime() + initDuration(milliseconds = 1 + tries mod 13)
-    while getMonoTime() < next and not c.ended:
-      if not serve(c): sleep 1
-    if c.ended: return
-
-proc moveGlobals(c: Child; p: Patch) =
-  for m in p.moves:
-    var was = newSeq[byte](m.size)
-    readMem c, m.old, was
-    for (src, dest, size) in m.parts:
-      writeMem c, m.new + uint64(dest), was.toOpenArray(src, src + size - 1)
 
 proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting, soon: seq[string]] =
   ## The child is stopped. All new code and data first, the jumps to it last.
   result = (@[], @[], @[])
   for (vaddr, data) in p.writes: writeMem c, vaddr, data
-  moveGlobals c, p
   for i, o in p.old:
-    if s.known.hasKey(o.start): s.old[s.known[o.start]].next = o.next
-    else:
-      s.known[o.start] = s.old.len
-      s.old.add o
+    if not s.known.hasKeyOrPut(o.start, true): s.old.add o
     if p.current[i].len == 0: continue             # the program has no such proc now
     s.current[o.name] = p.current[i]
     if o.digest != p.current[i] and shown(o) notin result.changed: result.changed.add shown(o)
@@ -233,17 +155,26 @@ proc ms(d: Duration): string = formatFloat(d.inMicroseconds.float / 1000, ffDeci
 
 proc ms(a, b: MonoTime): string = ms(b - a)
 
-proc exec(c: var Child; cmd, log: string): (string, int) =
-  ## Run a shell command, with its output in `log`, while the program keeps running.
-  ## If that ends first the rest is of no interest, and there may be no log yet.
-  let p = startProcess("/bin/sh", args = ["-c", "exec >" & quoteShell(log) & " 2>&1\n" & cmd],
-                       options = {poParentStreams})
-  c.helper = Pid(p.processID)
-  while c.helper != 0 and not c.ended:
-    if not serve(c): sleep 1
-  if c.ended: return ("", 1)
-  result = (readFile(log), c.helperExit)
-  removeFile log
+when defined(windows):
+  proc exec(c: var Child; cmd, log: string; dir = ""): (string, int) =
+    ## Run a shell command in `dir`, while the program keeps running. That needs nothing
+    ## from us here.
+    result = execCmdEx("cmd.exe /S /C \"" & cmd & "\"", workingDir = dir)
+    discard serve(c)
+    if c.ended: result = ("", 1)
+else:
+  proc exec(c: var Child; cmd, log: string; dir = ""): (string, int) =
+    ## Run a shell command in `dir`, with its output in `log`, while the program keeps running.
+    ## If that ends first the rest is of no interest, and there may be no log yet.
+    let p = startProcess("/bin/sh", workingDir = dir,
+                         args = ["-c", "exec >" & quoteShell(log) & " 2>&1\n" & cmd],
+                         options = {poParentStreams})
+    c.helper = Pid(p.processID)
+    while c.helper != 0 and not c.ended:
+      if not serve(c): sleep 1
+    if c.ended: return ("", 1)
+    result = (readFile(log), c.helperExit)
+    removeFile log
 
 proc inImage(path, exe: string): string =
   ## A path that the loader takes relative to the program.
@@ -314,27 +245,20 @@ proc handle(c: var Child; s: var Session): string =
     if dir.len == 0: return "1\nthe program is about to end\n"
     var cmd = @[getAppFilename(), "probe", s.exe]
     for names in patch.libs: cmd.add names & "--"
-    let (o, code) = exec(c, "cd " & quoteShell(dir) & " && " & quoteShellCommand(cmd), s.response & ".log")
+    let (o, code) = exec(c, quoteShellCommand(cmd), s.response & ".log", dir)
     if c.ended: return ""
     if code == 3: return "3\n" & o
     if code != 0: return "3\nrefused: loading the libraries that the new version needs fails\n" & o
   for o in patch.old: s.frames.add o.start, int(o.stop - o.start), o.frame
   s.frames.finish
+  when defined(windows):
+    var unknown: seq[string] = @[]
+    for (_, name, known) in patch.imports:
+      if known == 0: unknown.add name
+    loadLibraries c, unknown
   let t2 = getMonoTime()
-  var paused = initDuration()
-  if patch.moves.len > 0 or patch.types.len > 0:
-    let why = stopForMoves(c, s, patch, paused)
-    if c.ended: return ""
-    if why.len > 0:
-      var names: seq[string] = @[]
-      for m in patch.moves: names.add "global variable `" & m.name & "`"
-      if names.len == 0:
-        for t in patch.types: names.add "type `" & t & "`"
-      return "3\nrefused: no moment was found to change the layout of " & names.join(", ") & ": " & why & "\n"
-  let t3 = getMonoTime()
-  if patch.moves.len == 0 and patch.types.len == 0:
-    stopAll c
-    if c.ended: return ""
+  stopAll c
+  if c.ended: return ""
   for (slot, name, known) in patch.imports:
     if not bindImport(c, slot, name, known):
       resumeAll c
@@ -345,9 +269,8 @@ proc handle(c: var Child; s: var Session): string =
   discard replacedLibs(c, s)                    # the new ones
   resumeAll c
   let t4 = getMonoTime()
-  paused = paused + (t4 - t3)
   result = "0\napplied in " & ms(t0, t4) & " (build " & ms(t0, t1) &
-           ", link " & ms(t1, t2) & ", program stopped " & ms(paused) & ")\n"
+           ", link " & ms(t1, t2) & ", program stopped " & ms(t2, t4) & ")\n"
   if r.changed.len == 0: result.add "no code changed\n"
   for n in r.changed: result.add "changed: " & n & "\n"
   for n in r.waiting:
@@ -363,14 +286,14 @@ proc handle(c: var Child; s: var Session): string =
 
 var interrupts = 0            ## how many are to be dealt with
 
-proc onInterrupt(sig: cint) {.noconv.} = inc interrupts
+proc onInterrupt() {.nimcall, gcsafe, raises: [].} = inc interrupts
 
 proc run(s: var Session; args: seq[string]; isRepl: bool) =
   let link = quoteShellCommand([nifasm(), "--live-state:" & s.state, "-o:" & s.exe, s.mainNif])
   if execCmd(link) != 0: die "failed: " & link
   removeFile s.request
   var c = start(s.exe, args, ignoreInterrupt = isRepl)
-  if isRepl: signal(SIGINT, onInterrupt)
+  if isRepl: onCtrlC(onInterrupt)
   discard replacedLibs(c, s)
   var isStuck = false
   while not c.ended:
@@ -397,7 +320,10 @@ proc reload(s: Session) =
   while not fileExists(s.response):
     if (getMonoTime() - start).inSeconds > 120: die "no answer; is `nifexec run` still running?"
     sleep 2
-  let answer = readFile(s.response)
+  var answer = ""
+  while answer.len == 0:
+    try: answer = readFile(s.response)
+    except IOError: sleep 2      # Windows: it is just getting its name
   let nl = answer.find('\n')
   stdout.write answer.substr(nl + 1)
   quit parseInt(answer.substr(0, nl - 1))

@@ -96,16 +96,6 @@ proc rejectExternCalls(a: GenContext) =
     quit "nifasm: a thread-local variable needs libc's TLS on linux_arm64 " &
          "(--emit-obj; `nimony n -d:useLibc`)"
 
-proc placeGot(a: var GenContext): int64 =
-  ## The offset in `.bss` of the slots the dynamic linker, or for a patch the
-  ## runner, writes the addresses of the externs to.
-  result = (a.bssOffset + 7) and not 7
-  a.bssOffset = result + 8 * a.gotSlotCount
-
-proc patchDisp(code: var Bytes; pos: int; value: int64) =
-  let v = int32(value)
-  for i in 0 ..< 4: code[pos + i] = byte((v shr (8 * i)) and 0xFF)
-
 type
   DynamicPart = object
     ## What a dynamic executable has in addition: one more segment, with the

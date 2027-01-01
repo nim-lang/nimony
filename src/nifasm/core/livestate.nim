@@ -43,9 +43,15 @@ const
     ## which ends at 0x1_7000_0000: the runner starts the program without address
     ## randomization.
   MacLiveImage* = 0x1_1000_0000'u64
-    ## Where the image is. The runner takes every word for an address. At the usual
-    ## 0x1_0000_0000 a pair of a small number and a 1 is one, and the tables of the system
-    ## libraries are full of characters with a 1 next to them. No character is above 0x10FFFF.
+    ## Where the image is. The runner takes a word that is in old code for a return address.
+    ## At the usual 0x1_0000_0000 a pair of a small number and a 1 is one, and the tables of
+    ## the system libraries are full of characters with a 1 next to them. No character is
+    ## above 0x10FFFF.
+  WinLiveArea* = LiveArea(textBase: 0x1_6000_0000'u64, textSize: 0x4000_0000'u64,
+                          dataBase: 0x1_A000_0000'u64, dataSize: 0x1000_0000'u64,
+                          page: 0x1000'u64)
+    ## Within reach of a rel32 from the image at 0x1_4000_0000.
+  WinLiveImage* = 0x1_4000_0000'u64
   LiveTlsReserve* = 4096
     ## Room in every thread's block for the thread-locals of later generations:
     ## the blocks of running threads cannot grow.
@@ -53,13 +59,8 @@ const
     ## macOS reaches a thread-local through a descriptor only dyld can set up. So
     ## the reserve comes with its descriptors, one per this many bytes.
   LiveFrameGrain* = 256
-    ## Of the frame of a proc with a loop. What returned calls left in the part that is
-    ## only there for later versions would look like pointers that are in use, so it is
-    ## cleared before the loop. How large it is turns out at the end of the proc: there is
-    ## room for the longest code. That is before the loop and not behind the proc because
-    ## `liveuses` relies on the order of the text.
-  LiveClearA64* = 4 * (2 + LiveFrameGrain div 16 - 1)
-  LiveClearX64* = 12 * (LiveFrameGrain div 8 - 2)
+    ## Of the frame of a proc with a loop: later versions of the loop need room for their
+    ## variables.
   LiveVeneerSize* = 12
     ## AArch64: the entry is ONE nop too, which becomes a `b`. That does not reach
     ## far enough, so it goes to the room for `adrp; add; br` every proc has right
@@ -80,29 +81,22 @@ type
     ## A loop of a proc. A thread that comes to its first instruction can go on with
     ## another version of the proc if both got there in the same way.
     first*, size*: int        ## within the proc
-    room*: int                ## bytes before `first` where it is entered from outside
     state*: string            ## digest of all code before the loop, and the frame
   LiveProc* = object
     vaddr*: uint64
     size*: int
     body*: string             ## digest of its asm-NIF, to tell which procs changed
     sig*: string
-    uses*: string             ## see `core/liveuses`
+    uses*: string             ## the global names in it, separated by blanks
+    calls*: string            ## see `core/livecalls`
     frame*: string            ## where its return address is, see `image/framewalk`
     loops*: seq[LiveLoop]
-  LiveMove* = object
-    ## A global of the running program whose type got new fields.
-    name*: string
-    old*, now*: int           ## offsets like `LiveVar.off`
-    size*: int                ## of the old value
-    parts*: seq[(int, int, int)]   ## what to copy: from, to (within the value), bytes
-    added*: seq[string]
   LiveState* = object
     enabled*: bool            ## record the state (and emit the entry nops)
     patching*: bool           ## the tables describe a running program
     path*: string
     bssVaddr*: uint64
-    tlsBlockOff*: int
+    tlsBlockOff*: int         ## Windows: of the cell with the TLS index of the image
     tlsUsed*, tlsEnd*: int    ## the thread-local block: taken so far, and its size;
                               ## macOS: the next spare descriptor, and their end
     textNext*: uint64         ## where the next generation's code goes
@@ -113,13 +107,11 @@ type
     enums*: OrderedTable[string, OrderedTable[string, int64]]
                               ## enum -> value name -> ordinal
     externs*: OrderedTable[string, uint64]
-                              ## macOS: a dynamically linked proc -> a GOT slot of it
+                              ## a dynamically linked proc -> a GOT slot of it. Windows:
+                              ## the key is `library!proc`
     problems*: seq[string]    ## why this patch must not be applied
     notes*: seq[string]       ## worth telling the user
     unset*: seq[string]       ## new globals without a constant initial value
-    casts*: OrderedTable[string, bool]
-                              ## types the source casts a pointer to: a value of one
-                              ## can be where no type says so
     classes*: OrderedTable[string, string]
                               ## the method table of a class -> what is in it
     started*: OrderedTable[string, string]
@@ -137,7 +129,6 @@ type
     gone*: OrderedTable[string, bool]
                               ## procs that the newest version of the program does not
                               ## have; a value in memory can still lead to one
-    moves*: seq[LiveMove]
 
 proc liveName*(name: string): string =
   ## What a symbol is called across generations. Every module that needs a
@@ -362,8 +353,8 @@ proc renameProcs*(s: var LiveState; names: OrderedTable[string, string]) =
   var procs = initOrderedTable[string, LiveProc]()
   for name, p in s.procs:
     var q = p
-    let bar = p.uses.find('|')
-    if bar >= 0: q.uses = p.uses.substr(0, bar) & rename(p.uses.substr(bar + 1), names)
+    q.uses = rename(p.uses, names)
+    q.calls = rename(p.calls, names)
     procs[rename(name, names)] = q
   s.procs = procs
   var classes = initOrderedTable[string, string]()
@@ -397,38 +388,6 @@ proc fieldsOf*(typ: string): seq[(string, int, string)] =
                 typ.substr(colon + 2, i - 1))
     if i < typ.len and typ[i] == ';': inc i, 2
 
-proc convert(was: string; now: Type; fromOff, toOff: int; m: var LiveMove): bool =
-  if rendered(now) == was:
-    let size = asmSizeOf(now)
-    if m.parts.len > 0 and m.parts[^1][0] + m.parts[^1][2] == fromOff and
-       m.parts[^1][1] + m.parts[^1][2] == toOff:
-      m.parts[^1][2] += size
-    elif size > 0: m.parts.add (fromOff, toOff, size)
-    return true
-  if now.kind != ObjectT or not was.startsWith("object{"): return false
-  var found = 0
-  let old = fieldsOf(was)
-  for i in 0 ..< now.fields.len:
-    let field = $now.fields[i][0]
-    var isNew = true
-    for (name, off, typ) in old:
-      if name == field:
-        if not convert(typ, now.fields[i][1], fromOff + off, toOff + now.fields[i][2], m):
-          return false
-        isNew = false
-        inc found
-    if isNew: m.added.add field
-  # A field that is gone may own memory, and there is no code to free it.
-  result = found == old.len
-
-proc moveOf*(name: string; was: LiveVar; now: Type; res: var LiveMove): bool =
-  ## Whether a value of type `was.typ` can become one of type `now` by copying its
-  ## fields to where they are now. New ones keep what the initializer put there.
-  res = LiveMove(name: name, old: was.off)
-  if not convert(was.typ, now, 0, 0, res): return false
-  for (first, _, size) in res.parts: res.size = max(res.size, first + size)
-  result = res.parts.len > 0
-
 proc difference*(was, now: string): string =
   ## What to tell about a type that changed.
   if was.startsWith("object{") and now.startsWith("object{"):
@@ -452,27 +411,6 @@ proc difference*(was, now: string): string =
   else:
     result = "was " & was & ", now " & now
 
-proc pointees*(typ: string; res: var OrderedTable[string, bool]) =
-  ## The named types `typ` holds pointers to. What a proc takes is not held.
-  var i: Natural = 0
-  while i < typ.len:
-    if typ.continuesWith("proc(", i):
-      for part in ["(", " result(", " clobber("]:
-        let at = typ.find(part, i)
-        if at < 0: return
-        i = at + part.len
-        var depth = 1
-        while i < typ.len and depth > 0:
-          if typ[i] == '(': inc depth
-          elif typ[i] == ')': dec depth
-          inc i
-    elif typ.continuesWith("ptr ", i):
-      i += 4
-      let start = i
-      while i < typ.len and typ[i] notin {';', '}', ']', ')', ' ', ','}: inc i
-      res[typ.substr(start, i - 1)] = true
-    else: inc i
-
 type
   Digester* = object
     ## What needs to be found out only once per name and per tag. All decls it is used
@@ -481,6 +419,7 @@ type
     tags: Table[int, Hash]
     own: Table[SymId, int]      ## the own names of the proc at hand
     loops*: seq[string]         ## its loops in the order of the text: what is before them
+    uses*: OrderedTable[SymId, bool]  ## the global names in it
 
 proc mix(d: var Digester; n: Cursor; h: var Hash) =
   h = h !& hash(ord(n.kind))
@@ -505,7 +444,9 @@ proc mix(d: var Digester; n: Cursor; h: var Hash) =
     if name.own or n.kind == SymbolDef or d.own.hasKey(id):
       let next = d.own.len
       h = h !& hash(d.own.mgetOrPut(id, next))
-    else: h = h !& name.h
+    else:
+      h = h !& name.h
+      d.uses[id] = true
   of IntLit: h = h !& hash(intVal(n))
   of UIntLit: h = h !& hash(uintVal(n))
   of FloatLit:
@@ -525,6 +466,7 @@ proc bodyDigest*(d: var Digester; decl: Cursor): string =
   ## see `matchProcs`. For instantiations (three dots) see `liveName`.
   d.own.clear
   d.loops.setLen 0
+  d.uses.clear
   var h: Hash = 0
   mix d, decl, h
   result = $(!$h)
@@ -532,18 +474,17 @@ proc bodyDigest*(d: var Digester; decl: Cursor): string =
 proc mixUsed*(procs: OrderedTable[string, LiveProc]; names: string; h: var Hash;
               seen: var OrderedTable[string, bool]) =
   ## All the procs in `names` and those they use in turn.
-  for part in names.split(' '):
-    let name = part.substr(part.find(':') + 1)
+  for name in names.split(' '):
     if procs.hasKey(name) and not seen.hasKey(name):
       seen[name] = true
       let p = procs.getOrDefault(name)
       h = h !& hash(p.body)
-      mixUsed procs, p.uses.substr(p.uses.find('|') + 1), h, seen
+      mixUsed procs, p.uses, h, seen
 
 proc save*(s: LiveState; path: string) =
   var f = open(path, fmWrite)
   defer: f.close()
-  f.writeLine "live\t5"
+  f.writeLine "live\t6"
   f.writeLine "bss\t" & $s.bssVaddr
   f.writeLine "tls\t" & $s.tlsBlockOff & "\t" & $s.tlsUsed & "\t" & $s.tlsEnd
   f.writeLine "next\t" & $s.textNext & "\t" & $s.dataNext
@@ -553,10 +494,9 @@ proc save*(s: LiveState; path: string) =
     var loops = ""
     for i, l in v.loops:
       if i > 0: loops.add ','
-      loops.add $l.first & ":" & $l.size & ":" & $l.room & ":" & l.state
+      loops.add $l.first & ":" & $l.size & ":" & l.state
     f.writeLine "p\t" & k & "\t" & $v.vaddr & "\t" & $v.size & "\t" &
-                v.body & "\t" & v.sig & "\t" & v.uses & "\t" & v.frame & "\t" & loops
-  for k in s.casts.keys: f.writeLine "c\t" & k
+                v.body & "\t" & v.sig & "\t" & v.uses & "\t" & v.calls & "\t" & v.frame & "\t" & loops
   for k, v in s.classes: f.writeLine "m\t" & k & "\t" & v
   for k, v in s.started: f.writeLine "i\t" & k & "\t" & v
   for k in s.gone.keys: f.writeLine "o\t" & k
@@ -574,7 +514,7 @@ proc load*(path: string): LiveState =
     let c = line.split('\t')
     case c[0]
     of "live":
-      if c[1] != "5": quit "nifasm: " & path & ": unknown live-state version " & c[1]
+      if c[1] != "6": quit "nifasm: " & path & ": unknown live-state version " & c[1]
       versionSeen = true
     of "bss": result.bssVaddr = uint64(number(c[1]))
     of "tls":
@@ -588,13 +528,12 @@ proc load*(path: string): LiveState =
     of "t": result.tvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3])
     of "p":
       var p = LiveProc(vaddr: uint64(number(c[2])), size: number(c[3]), body: c[4],
-                       sig: c[5], uses: c[6], frame: c[7])
-      if c[8].len > 0:
-        for l in c[8].split(','):
+                       sig: c[5], uses: c[6], calls: c[7], frame: c[8])
+      if c[9].len > 0:
+        for l in c[9].split(','):
           let f = l.split(':')
-          p.loops.add LiveLoop(first: number(f[0]), size: number(f[1]), room: number(f[2]), state: f[3])
+          p.loops.add LiveLoop(first: number(f[0]), size: number(f[1]), state: f[2])
       result.procs[c[1]] = p
-    of "c": result.casts[c[1]] = true
     of "m": result.classes[c[1]] = c[2]
     of "i": result.started[c[1]] = c[2]
     of "o": result.gone[c[1]] = true

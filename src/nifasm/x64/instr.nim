@@ -17,10 +17,10 @@ import std / [tables, sets]
 import nifcore
 import "../core" / [context, sem, cursors, diagnostics, typecheck, typesem, modules,
                     listing, emit, tags, model, tagconv, decls,
-                    tagpool, stackslots, relocs, buffers, liveuses]
+                    tagpool, stackslots, relocs, buffers, livecalls]
 import encoder as x86
 import regs, operands
-from "../core/livestate" import LiveEntryNop, LiveClearX64
+from "../core/livestate" import LiveEntryNop
 
 include compat2   # getOrQuit on host Nim
 
@@ -540,13 +540,7 @@ proc genLoopX64(n: var Cursor; ctx: var GenContext) =
   if atTag(n, StmtsTagId):
     let lStart = ctx.buf.createLabel()
     if ctx.live.enabled:
-      # Room for clearing the spare part of the frame; an inner loop needs that only when
-      # it is entered from another version.
-      if isInnerLoop(ctx): ctx.buf.emitJmp(lStart)
-      let enter = ctx.buf.createLabel()
-      ctx.buf.defineLabel(enter)
-      ctx.loops.add ("", int(enter), int(lStart), -1, ctx.buf.data.len, "")
-      for _ in 0 ..< LiveClearX64: ctx.buf.data.add 0x90
+      ctx.loops.add ("", int(lStart), -1, "")
     ctx.buf.defineLabel(lStart)
     if ctx.live.enabled:
       for b in LiveEntryNop: ctx.buf.data.add b
@@ -655,9 +649,6 @@ proc genKillX64(n: var Cursor; ctx: var GenContext) =
     else:
       let reg = tagToRegister(sym.reg, n)
       ctx.regBindings.del(reg)
-      if ctx.live.enabled and sym.ownsReg and reg in {x86.RBX, x86.R12, x86.R13, x86.R14, x86.R15}:
-        # See `genKillA64`. A `mov` leaves the flags alone.
-        x86.emitMovImmToReg32(ctx.buf.data, reg, 0)
 
   # Remove from scope to ensure it's not used again
   ctx.scope.undefine(sym.name)
@@ -665,7 +656,7 @@ proc genKillX64(n: var Cursor; ctx: var GenContext) =
   inc n
 
 proc bindRegX64(ctx: var GenContext; name: string; typ: Type; regTag: TagEnum;
-                reg: x86.Register; ownsReg = false) =
+                reg: x86.Register) =
   ## Bind physical register `reg` to the typed name `name`, *killing its prior
   ## tenant first*: the previous binding's name is undefined, so a later use of a
   ## value wrongly left in that register becomes an "Unknown variable" error rather
@@ -679,7 +670,7 @@ proc bindRegX64(ctx: var GenContext; name: string; typ: Type; regTag: TagEnum;
   # clobbered status no longer applies (it would otherwise reject a scratch temp that
   # happens to reuse a caller-saved register clobbered by an earlier call).
   ctx.clobbered.excl(reg)
-  let sym = Symbol(name: ctx.symIdOf(name), kind: skVar, typ: typ, ownsReg: ownsReg)
+  let sym = Symbol(name: ctx.symIdOf(name), kind: skVar, typ: typ)
   sym.reg = regTag
   ctx.regBindings[reg] = name
   ctx.scope.define(sym)
@@ -887,7 +878,7 @@ proc emitInstX64(n: var Cursor; ctx: var GenContext) =
   if n.kind != TagLit: error("Expected instruction", n)
   let instTag = tagToX64Inst(n.tag)
   let start = n
-  noteUses ctx, n
+  noteCalls ctx, n
 
   let declTag = tagToNifasmDecl(n.tag)
   case declTag
@@ -944,7 +935,7 @@ proc emitInstX64(n: var Cursor; ctx: var GenContext) =
       # still-bound register ("kill it first"), and the asymmetry cost twice: every
       # producer had to emit a `(kill …)` it could decide nothing useful about, and
       # a float local spelled itself `rebind` purely to escape the check.
-      bindRegX64(ctx, name, baseTyp, reg, tagToRegister(reg, n), ownsReg = true)
+      bindRegX64(ctx, name, baseTyp, reg, tagToRegister(reg, n))
       return
     let sym = Symbol(name: ctx.symIdOf(name), kind: skVar)
     sym.typ = Type(kind: StackOffT, offType: baseTyp)
@@ -1008,7 +999,7 @@ proc emitInstX64(n: var Cursor; ctx: var GenContext) =
     genIteX64(n, ctx)
   of LoopX64:
     let at = ctx.loops.len
-    inLoop(ctx): genLoopX64(n, ctx)
+    genLoopX64(n, ctx)
     if ctx.loops.len > at:
       let last = ctx.buf.createLabel()
       ctx.buf.defineLabel(last)
@@ -1858,7 +1849,6 @@ proc emitInstX64(n: var Cursor; ctx: var GenContext) =
     # raw register node is accepted whether or not it is bound (unlike a use,
     # which parseDest would reject); a named local resolves to its register.
     inc n
-    ownValue(ctx, n)
     let dest = parseDefReg(n, ctx, "lea")
 
     # Check if next is a label or register

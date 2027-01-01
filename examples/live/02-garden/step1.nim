@@ -1,5 +1,5 @@
-# Plants keep growing while they get new properties. The old values are carried
-# over by name, wherever the new fields stand; a new one starts with zeros.
+# Plants keep growing. New properties would need other plants: the reload is refused,
+# and those there are go on as they were.
 {.feature: "assumeSync".}   # only one thread uses the globals
 import std / [syncio, os]
 
@@ -22,7 +22,6 @@ proc day() =
   flushFile stdout
 
 proc main() =
-  # The type can only change while nobody holds a Plant. This loop never ends, so it must not.
   while true:
     day()
     sleep 20
