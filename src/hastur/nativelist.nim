@@ -177,7 +177,11 @@ const
     "tests/nimony/allocpagesmalloc/tallocpagesmalloc",
     # A C function through an inline `importc` that `usesCBackend` cannot see:
     # the pragma is in its imported `deps/minlineimportc`.
-    "tests/nimony/ffi/tinlineimportc"
+    "tests/nimony/ffi/tinlineimportc",
+    # The same gap through an imported test: the `signal` it resets is bound by
+    # `importc` in `threads/tioringsend`, and a libc-free static executable
+    # cannot bind it.
+    "tests/nimony/ioringepoll/tioringsendepoll"
   ]
 
   NativeTestFilesPosix* = [
