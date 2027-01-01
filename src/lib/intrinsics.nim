@@ -1062,33 +1062,33 @@ const
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 
     # ── 256-bit vectors: AVX2 + FMA3 (x86-64, `--cpu:amd64 --cpuPreset:x86-64-v3`) ───────────────
-    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,                  # fldry
+    IntrinsicRow(cls: icPinned, targets: {X64}, exts: {ceAvx2}, arity: 2,   # fldry
                  params: VecLoad, roles: AllIn, ret: ptVec256,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efReads}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 3,                  # fstry
+    IntrinsicRow(cls: icPinned, targets: {X64}, exts: {ceAvx2}, arity: 3,   # fstry
                  params: YecStore, roles: AllIn, ret: ptVoid,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efWrites}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 3,                  # vfaddy
+    IntrinsicRow(cls: icPinned, targets: {X64}, exts: {ceAvx2}, arity: 3,   # vfaddy
                  params: YecBin, roles: AllIn, ret: ptVec256,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 3,                  # vfsuby
+    IntrinsicRow(cls: icPinned, targets: {X64}, exts: {ceAvx2}, arity: 3,   # vfsuby
                  params: YecBin, roles: AllIn, ret: ptVec256,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 3,                  # vfmuly
+    IntrinsicRow(cls: icPinned, targets: {X64}, exts: {ceAvx2}, arity: 3,   # vfmuly
                  params: YecBin, roles: AllIn, ret: ptVec256,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 4,                  # vfmlay
+    IntrinsicRow(cls: icPinned, targets: {X64}, exts: {ceAvx2, ceFma}, arity: 4,  # vfmlay
                  params: YecFma, roles: AllIn, ret: ptVec256,
                  widths: {32'u8, 64'u8}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,                  # vdupy
+    IntrinsicRow(cls: icPinned, targets: {X64}, exts: {ceAvx2}, arity: 2,   # vdupy
                  params: VecDup, roles: AllIn, ret: ptVec256,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,                  # vaddvy
+    IntrinsicRow(cls: icPinned, targets: {X64}, exts: {ceAvx2}, arity: 2,   # vaddvy
                  params: YecHAdd, roles: AllIn, ret: ptFloatW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     # `efBarrier`, like `CpuRelax`: it moves no data, but it must stay where the
     # vectorizer put it — after the last 256-bit value died, before scalar code.
-    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,                  # vzeroupper
+    IntrinsicRow(cls: icPinned, targets: {X64}, exts: {ceAvx2}, arity: 0,   # vzeroupper
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: {efBarrier}, uses: {}, defs: {}),
 
