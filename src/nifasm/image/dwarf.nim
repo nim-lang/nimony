@@ -35,7 +35,7 @@
 ##    a loaded segment. See the segment comment in `assembler.nim`.
 
 import std / [assertions, algorithm]
-import tracetable
+import tracetable, framewalk
 export tracetable
 
 type
@@ -72,6 +72,12 @@ type
     name*: string         ## the NIF symbol — what a `bt` frame is labelled with
     start*, stop*: int    ## code positions of the proc's first and one-past-last byte
     steps*: seq[CfiStep]
+    moved*: seq[(int, int)]
+                          ## where SP is not what the prologue made it, as the frame
+                          ## is being taken down: from the start of the first
+                          ## instruction that does so to the end of the one that
+                          ## leaves the proc (-1: not seen yet)
+    irregular*: bool      ## it moves SP in some other way
 
   DwarfArch* = enum
     dwX64, dwA64
@@ -247,6 +253,22 @@ proc bodyCfaOff(p: ProcUnwind; arch: DwarfArch): int =
   ## `pass2Proc` seeds `cfaOff` with.
   result = (if arch == dwA64: 0 else: 8)
   if p.steps.len > 0: result = int(p.steps[^1].cfaOff)
+
+proc frameRows*(p: ProcUnwind; arch: DwarfArch): seq[FrameRow] =
+  ## Where the return address is at every single instruction, not only at the calls.
+  ## Nothing for a proc that does not keep to the fixed frame. On AArch64 it is not known
+  ## as long as it is only in the link register.
+  result = @[]
+  if p.irregular: return
+  var saved = arch == dwX64
+  result.add FrameRow(at: 0, cfaOff: if saved: 8 else: 0)
+  for s in p.steps:
+    for r in s.saves:
+      if r.reg == 30 and not r.isFloat and r.cfaOff == -8: saved = true
+    result.add FrameRow(at: s.at - p.start, cfaOff: if saved: int(s.cfaOff) else: 0)
+  for (start, stop) in p.moved:
+    result.add FrameRow(at: start - p.start, cfaOff: 0)
+    result.add FrameRow(at: stop - p.start, cfaOff: if saved: bodyCfaOff(p, arch) else: 0)
 
 proc collectTraceProcs*(unwind: openArray[ProcUnwind]; arch: DwarfArch): seq[TraceProc] =
   ## The runtime trace table's rows, in ascending code order — which is what lets

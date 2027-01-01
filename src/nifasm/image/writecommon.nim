@@ -16,7 +16,7 @@ import std / [syncio]
 import "../core" / [context, relocs, buffers]
 import dwarf, tracetable
 
-proc dwarfArchOf(t: Target): DwarfArch {.inline.} =
+proc dwarfArchOf*(t: Target): DwarfArch {.inline.} =
   if t.cpu == Cpu.Arm64: dwA64 else: dwX64
 
 proc appendTraceTable*(ctx: var GenContext) =

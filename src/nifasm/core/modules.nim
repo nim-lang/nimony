@@ -171,6 +171,12 @@ proc useExtProc*(ctx: var GenContext; sym: sem.Symbol): int =
                                  stubOffset: -1)
   result = sym.extProcIdx
 
+proc useExtern*(ctx: var GenContext; extName: string): int =
+  ## The GOT slot of an extern that only nifasm itself calls.
+  result = ctx.gotSlotCount
+  inc ctx.gotSlotCount
+  ctx.extProcs.add ExtProcInfo(name: extName, extName: extName, gotSlot: result, stubOffset: -1)
+
 proc openForeignModule*(ctx: var GenContext; modname: string; n: Cursor) =
   ## Open a foreign module for LAZY, on-demand symbol resolution: read just its
   ## embedded NIF `.index` (symbol → byte offset) and keep the stream open. The

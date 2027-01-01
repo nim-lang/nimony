@@ -78,6 +78,7 @@ import std/jsonfmt
 import std/leanspec
 import std/lenientops
 import std/lexbase
+import std/livereload
 import std/locks
 import std/logging
 import std/macros
@@ -106,6 +107,7 @@ import std/parseutils
 import std/parsexml
 import std/pathnorm
 import std/paths
+import std/posix
 import std/random
 import std/rationals
 import std/repr

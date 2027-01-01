@@ -18,7 +18,7 @@ import std / [tables, sets, assertions]
 import nifcore
 import "../core" / [context, sem, cursors, diagnostics, typecheck, typesem,
                     tags, model, decls, 
-                    stackslots, relocs]
+                    stackslots, relocs, emit]
 import encoder as arm64
 import regs
 
@@ -763,6 +763,7 @@ proc parseDestA64*(n: var Cursor; ctx: var GenContext): OperandA64 =
       error("Expected variable or register as destination", n)
   else:
     error("Expected destination", n)
+  if result.kind == okReg and result.reg == arm64.SP: ctx.movesSp
 
 proc parse3OperandsA64*(n: var Cursor; ctx: var GenContext; opName: string):
                       tuple[rd, rn: arm64.Register; rm: OperandA64; dstTyp: Type] =

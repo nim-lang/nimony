@@ -18,7 +18,7 @@ import std / [tables, sets]
 import nifcore
 import "../core" / [context, sem, cursors, diagnostics, typecheck, typesem,
                     tags, model, decls, 
-                    stackslots, relocs]
+                    stackslots, relocs, emit]
 import encoder as x86
 import regs
 
@@ -976,6 +976,7 @@ proc parseDest*(n: var Cursor; ctx: var GenContext;
        error("Expected variable or register as destination", n)
   else:
     error("Expected destination", n)
+  if result.kind == okReg and result.reg == x86.RSP: ctx.movesSp
 
 proc xmmCallRef(n: Cursor; ctx: GenContext): TagEnum =
   ## The xmm register an `(arg name [k])` / `(res name)` inside a prepare block

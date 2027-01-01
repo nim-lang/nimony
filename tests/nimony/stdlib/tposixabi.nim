@@ -66,7 +66,7 @@ when defined(posix):
     src.add "#include <poll.h>\n"
     src.add "#include <sys/types.h>\n"
     src.add "#include <sys/wait.h>\n"
-    when defined(illumos):
+    when defined(illumos) or defined(osx):
       src.add "#include <spawn.h>\n"
       type
         AttrAlignment = object
@@ -153,6 +153,7 @@ when defined(posix):
 
     # ---- mmap ----
     ck("PROT_READ", int64(PROT_READ)); ck("PROT_WRITE", int64(PROT_WRITE))
+    ck("PROT_EXEC", int64(PROT_EXEC))
     ck("MAP_SHARED", int64(MAP_SHARED)); ck("MAP_PRIVATE", int64(MAP_PRIVATE))
     ck("MAP_ANONYMOUS", int64(MAP_ANONYMOUS))
     when defined(linux):
@@ -174,7 +175,9 @@ when defined(posix):
     ck("SIGABRT", int64(SIGABRT)); ck("SIGCONT", int64(SIGCONT))
     ck("SIGKILL", int64(SIGKILL)); ck("SIGSTOP", int64(SIGSTOP))
     ck("SIGTERM", int64(SIGTERM))
+    ck("SIGHUP", int64(SIGHUP)); ck("SIGINT", int64(SIGINT))
     ck("WNOHANG", int64(WNOHANG)); ck("WCONTINUED", int64(WCONTINUED))
+    ck("WUNTRACED", int64(WUNTRACED))
     ck("SEEK_SET", int64(SEEK_SET)); ck("SEEK_CUR", int64(SEEK_CUR))
     ck("SEEK_END", int64(SEEK_END))
     ck("_IOFBF", int64(IOFBF))

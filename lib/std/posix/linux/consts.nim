@@ -152,6 +152,7 @@ const
 # <sys/wait.h>
 const
   WNOHANG* = cint(1)
+  WUNTRACED* = cint(2)
   WCONTINUED* = cint(8)
 
 # <time.h>

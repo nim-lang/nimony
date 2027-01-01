@@ -86,6 +86,10 @@ a cell instead, and every thread-local address adds it. Without `--emit-obj` a
 [doc/nifasm.md](nifasm.md) is the language; [doc/instructions.md](instructions.md)
 is the complete tag vocabulary.
 
+On Posix a `dynlib` proc is bound when the program starts, by `dlopen` and `dlsym`
+as with the C backend. That needs libc: it works on macOS and with `-d:useLibc` on
+Linux, and the static, libc-free executable refuses the extern.
+
 
 ## Also in this repository
 

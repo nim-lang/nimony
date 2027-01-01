@@ -119,6 +119,7 @@ const
   IPPROTO_RAW* = cint(255)
   INADDR_ANY* = 0'u32
   WNOHANG* = cint(64)
+  WUNTRACED* = cint(4)
   WCONTINUED* = cint(8)
   CLOCK_REALTIME* = cint(3)
   CLOCK_MONOTONIC* = cint(4)

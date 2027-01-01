@@ -332,7 +332,18 @@ else:
   elif defined(haiku):
     const EILSEQ = -2147454938.cint
 
-  var errno {.importc, header: "<errno.h>", threadvar.}: cint # per thread in C
+  # `errno` is a macro over a call that returns this thread's slot.
+  when defined(macosx):
+    include "posix/macos/errno"
+  elif defined(linux):
+    include "posix/linux/errno"
+  elif defined(freebsd):
+    include "posix/freebsd/errno"
+  elif defined(illumos):
+    include "posix/illumos/errno"
+  else:
+    var cErrno {.importc: "errno", header: "<errno.h>", threadvar.}: cint
+    proc errnoLocation(): ptr cint = addr cErrno
 
   when defined(bsd):
     {.pragma: importIconv, cdecl, header: "<iconv.h>".}
@@ -499,7 +510,7 @@ else:
     while inLen > 0:
       iconvres = iconv(c, addr src, addr inLen, addr dst, addr outLen)
       if iconvres == high(csize_t):
-        var lerr = errno
+        var lerr = errnoLocation()[]
         if lerr == EILSEQ or lerr == EINVAL:
           # unknown char, skip
           dst[0] = src[0]
@@ -519,7 +530,7 @@ else:
     # iconv has a buffer that needs flushing, specially if the last char is
     # not '\0'
     discard iconv(c, nil, nil, addr dst, addr outLen)
-    if iconvres == high(csize_t) and errno == E2BIG:
+    if iconvres == high(csize_t) and errnoLocation()[] == E2BIG:
       var offset = cast[int](dst) - cast[int](cast[cstring](readRawData(result)))
       # 5 is minimally one utf-8 char
       let p = beginStore(result, len(result) + inLen.int * 2 + 5)

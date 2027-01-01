@@ -65,6 +65,12 @@ when defined(posix):
     S_IRUSR* = cint(0o400)
     S_IWUSR* = cint(0o200)
 
+  # Shared by the supported ABIs, too.
+  const
+    SIGHUP* = cint(1)
+    SIGINT* = cint(2)
+    PROT_EXEC* = cint(4)
+
   const linuxA64Raw* = defined(linux) and defined(arm64) and defined(nimNoLibc)
     ## Linux/AArch64 on the truly freestanding backend (`nimony n`: arkham +
     ## nifasm, no libc linked). The asm-generic syscall table lacks legacy
@@ -228,10 +234,17 @@ when defined(posix):
   type CChar* {.importc: "char", nodecl.} = int8
   type CCharArray* = nil ptr UncheckedArray[nil ptr CChar]
 
-  when defined(illumos):
-    include "illumos/spawn"
+  when defined(illumos) or defined(osx):
+    include "spawn"
 
   proc execve*(path: cstring; argv, env: CCharArray): cint {.importc: "execve", sideEffect.}
+  when rawSyscalls:
+    let mainEnviron {.importc: "nimEnviron".}: CCharArray
+    proc execv*(path: cstring; argv: CCharArray): cint {.sideEffect.} =
+      ## The kernel has only `execve`; it is libc that passes the environment on.
+      execve(path, argv, mainEnviron)
+  else:
+    proc execv*(path: cstring; argv: CCharArray): cint {.importc: "execv", sideEffect.}
   # waitpid is libc sugar for wait4 with NULL rusage. wait4 is exported by
   # glibc, musl and libSystem, and arkham lowers it to the raw syscall.
   when not defined(illumos):
@@ -240,6 +253,11 @@ when defined(posix):
     proc waitpid*(pid: Pid; status: var cint; options: cint): Pid {.inline.} =
       wait4(pid, status, options, nil)
   proc kill*(pid: Pid; sig: cint): cint {.importc: "kill", sideEffect.}
+  when not rawSyscalls:
+    proc signal*(sig: cint; handler: Sighandler) {.importc: "signal", sideEffect.}
+      ## Freestanding builds have none: the kernel returns from a handler by way
+      ## of a trampoline that libc provides.
+  proc getpid*(): Pid {.importc: "getpid", sideEffect.}
   proc setpgid*(pid, pgid: Pid): cint {.importc: "setpgid", sideEffect.}
   proc getuid*(): Uid {.importc: "getuid", sideEffect.}
   proc geteuid*(): Uid {.importc: "geteuid", sideEffect.}
@@ -277,6 +295,11 @@ when defined(posix):
   proc exitnow*(status: cint) {.importc: "_exit", noreturn.}
   proc read*(fildes: cint; buf: pointer; nbyte: int): int {.importc: "read", sideEffect.}
   proc write*(fildes: cint; buf: pointer; nbyte: int): int {.importc: "write", sideEffect.}
+  const
+    PreadName = when defined(linux) and (defined(i386) or defined(arm)): "pread64" else: "pread"
+    PwriteName = when defined(linux) and (defined(i386) or defined(arm)): "pwrite64" else: "pwrite"
+  proc pread*(fildes: cint; buf: pointer; nbyte: int; offset: Off): int {.importc: PreadName, sideEffect.}
+  proc pwrite*(fildes: cint; buf: pointer; nbyte: int; offset: Off): int {.importc: PwriteName, sideEffect.}
 
   # genMainProc captures main's envp into nimEnviron on every backend.
   let posix_environ* {.importc: "nimEnviron".}: ptr UncheckedArray[cstring]
