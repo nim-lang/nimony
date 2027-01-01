@@ -1014,9 +1014,9 @@ proc trOnlyEssentials(c: var Context; n: var Cursor)
             trOnlyEssentials c, n
       of ProcS, FuncS, ConverterS, MethodS:
         trProcDecl c, n, parentNodestroy = true
-      of MacroS:
-        # Macro bodies live in the out-of-process plugin binary; pass
-        # the whole decl through opaquely.
+      of MacroS, TemplateS:
+        # Macros/templates are not lowered as regular bodies here; pass the
+        # whole decl through verbatim.
         takeTree c.dest, n
       of ScopeS:
         c.typeCache.openScope()
@@ -1024,7 +1024,7 @@ proc trOnlyEssentials(c: var Context; n: var Cursor)
         c.typeCache.closeScope()
       of StmtsS:
         trStmts c, n, nodestroy = true
-      of CallS, CmdS, IteratorS, TemplateS, TypeS, BlockS,
+      of CallS, CmdS, IteratorS, TypeS, BlockS,
           EmitS, AsgnS, IfS, WhenS, BreakS, ContinueS, ForS,
           WhileS, CoroforS, CaseS, RetS, YldS, AlwaysS, PragmasS,
           PragmaxS, InclS, ExclS, IncS, DecS, IncludeS, ImportS, ImportasS,
