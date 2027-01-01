@@ -13,15 +13,74 @@
 
 import std / [tables, syncio]
 
-import "../core" / [context, sem, relocs, buffers]
-import pe, writecommon
+import "../core" / [context, sem, relocs, buffers, livestate]
+import pe, writecommon, writelive
 
 include compat2   # getOrQuit on host Nim
+
+proc externName(a: GenContext; ext: ExtProcInfo): string =
+  ## With its library: unlike elsewhere two of them can have a proc of the same name.
+  result = "!" & ext.extName
+  for lib in a.imports:
+    if lib.ordinal == ext.libOrdinal: return lib.name & result
+
+proc writePatch(a: var GenContext; outfile: string) =
+  ## Not an image but the difference to a running one: the code, slots for the externs it
+  ## calls, and the initial bytes of the globals the program does not have yet (the old
+  ## ones record none). Everything has its address already, there are no sections.
+  let codeVaddr = a.live.textNext
+  let bssVaddr = a.live.bssVaddr
+  let iat = bssVaddr + uint64(placeGot(a))
+  # If not, `writeLivePatch` refuses it. Nothing can be in reach then.
+  let fits = iat + 8 * uint64(a.gotSlotCount) <= WinLiveArea.dataBase + WinLiveArea.dataSize
+  var labelPos = initTable[int, int]()
+  for ld in a.buf.labels: labelPos[int(ld.id)] = ld.position
+  template symVaddr(sym: Symbol): uint64 =
+    case sym.kind
+    of skProc, skRodata:
+      if labelPos.hasKey(sym.offset): codeVaddr + uint64(labelPos.getOrQuit(sym.offset))
+      else: 0'u64
+    of skGvar: bssVaddr + uint64(sym.size)
+    else: 0'u64
+
+  var code = a.buf.data
+  for r in a.buf.relocs:
+    if r.kind == rkIatCall and fits:
+      patchDisp code, r.position + 2,
+                int64(iat) + 8 * int64(int(r.target)) - int64(codeVaddr) - int64(r.position + 6)
+  for (pos, sym) in a.gvarSites:
+    if fits: patchDisp code, pos + 3, int64(bssVaddr) + int64(sym.size) - int64(codeVaddr) - int64(pos + 7)
+  for it in a.rodataSymInits:
+    if not labelPos.hasKey(it.labelId): continue
+    let at = labelPos.getOrQuit(it.labelId) + it.blobOff
+    let v = symVaddr(it.sym)
+    for i in 0 ..< it.size:
+      if at + i < code.len: code[at + i] = byte((v shr (8 * i)) and 0xFF)
+
+  var writes = @[LiveBytes(vaddr: codeVaddr, data: newSeq[byte](code.len))]
+  for i in 0 ..< code.len: writes[0].data[i] = code[i]
+  template addInit(off, val: int64; size: int) =
+    let v = val
+    var data = newSeq[byte](size)
+    for i in 0 ..< size: data[i] = byte((v shr (8 * i)) and 0xFF)
+    writes.add LiveBytes(vaddr: bssVaddr + uint64(off), data: data)
+  for it in a.bssInits: addInit(it.off, it.val, it.size)
+  for it in a.bssSymInits: addInit(it.off, int64(symVaddr(it.sym)), it.size)
+  var imports: seq[(uint64, string)] = @[]
+  for ext in a.extProcs: imports.add (iat + 8 * uint64(ext.gotSlot), externName(a, ext))
+  writeLivePatch(a, outfile, labelPos, codeVaddr, writes, imports)
 
 proc writeExe*(a: var GenContext; outfile: string) =
   fillTraceTable(a)
   finalize(a.buf)
   finalize(a.bssBuf)
+
+  if a.live.patching:
+    try:
+      writePatch(a, outfile)
+    except:
+      quit "nifasm: cannot write " & outfile
+    return
 
   # Determine machine type based on architecture
   let machine =
@@ -135,8 +194,13 @@ proc writeExe*(a: var GenContext; outfile: string) =
   let subsystem = if a.target.efiApp: pe.IMAGE_SUBSYSTEM_EFI_APPLICATION
                   else: pe.IMAGE_SUBSYSTEM_WINDOWS_CUI
   try:
-    writePE(a.buf, dataImage, a.bssOffset, entryOff, machine, outfile, dynlink,
-            absSites, patchAddrs, (if a.debugInfo: a.unwind else: @[]),
-            a.winTlsTemplate, tlsIndexOff, subsystem)
+    let lay = writePE(a.buf, dataImage, a.bssOffset, entryOff, machine, outfile, dynlink,
+                      absSites, patchAddrs, (if a.debugInfo: a.unwind else: @[]),
+                      a.winTlsTemplate, tlsIndexOff, subsystem, isFixed = a.live.enabled)
+    if a.live.enabled:
+      for ext in a.extProcs:
+        a.live.externs[externName(a, ext)] = lay.imageBase + uint64(lay.iatRvas[ext.gotSlot])
+      recordLive(a, labelPos, lay.imageBase + uint64(lay.textRva),
+                 lay.imageBase + uint64(lay.dataRva))
   except:
     quit "nifasm: cannot write " & outfile

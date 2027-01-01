@@ -16,8 +16,18 @@ import std / [syncio]
 import "../core" / [context, relocs, buffers]
 import dwarf, tracetable
 
-proc dwarfArchOf(t: Target): DwarfArch {.inline.} =
+proc dwarfArchOf*(t: Target): DwarfArch {.inline.} =
   if t.cpu == Cpu.Arm64: dwA64 else: dwX64
+
+proc placeGot*(a: var GenContext): int64 =
+  ## The offset in `.bss` of the slots the dynamic linker, or for a patch the
+  ## runner, writes the addresses of the externs to.
+  result = (a.bssOffset + 7) and not 7
+  a.bssOffset = result + 8 * a.gotSlotCount
+
+proc patchDisp*(code: var Bytes; pos: int; value: int64) =
+  let v = int32(value)
+  for i in 0 ..< 4: code[pos + i] = byte((v shr (8 * i)) and 0xFF)
 
 proc appendTraceTable*(ctx: var GenContext) =
   ## Reserve the stack-trace table at the end of `.text` and define the label that

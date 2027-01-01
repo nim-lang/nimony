@@ -368,6 +368,7 @@ type
                                              ## emitted is for a vector that pushes an
                                              ## error code (`interruptErrorCode`), which
                                              ## its prologue discards
+    hasLoop*: bool                           ## the body emitted so far has a loop
     isInterrupt*: bool                       ## the proc being emitted is an
                                              ## `{.interrupt.}` handler. On RV32 that
                                              ## changes both ends of the frame: nothing
@@ -532,6 +533,12 @@ type
     ## happen after the save or it clobbers the value it was supposed to preserve.
     saved*: seq[tuple[reg: Reg, name: SymId]]
     prevActive*: Table[SymId, Location]
+
+proc wholeFrame*(g: CodeGen): bool =
+  ## Whether the prologue saves all that any body could need. A program whose code is
+  ## replaced while it runs (`nifexec`) goes on in the new version of a loop only if the
+  ## code before it is the same, and what the prologue saves depends on the whole proc.
+  g.prog.reloadable and g.hasLoop
 
 proc newCodeGen*(buf: var TokenBuf; md: MachineDesc;
                  renderReg: proc (r: Reg): string {.nimcall.}): CodeGen =

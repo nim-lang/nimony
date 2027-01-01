@@ -17,9 +17,10 @@ import std / [tables, sets]
 import nifcore
 import "../core" / [context, sem, cursors, diagnostics, typecheck, typesem, modules,
                     listing, emit, tags, model, tagconv, decls,
-                    tagpool, stackslots, relocs, buffers]
+                    tagpool, stackslots, relocs, buffers, livecalls]
 import encoder as x86
 import regs, operands
+from "../core/livestate" import LiveEntryNop
 
 include compat2   # getOrQuit on host Nim
 
@@ -54,6 +55,7 @@ proc genPopframeX64(ctx: var GenContext) =
   ## is what makes the `jmp` a tail call: the callee is entered in a normal callee's
   ## state and its `ret` returns to OUR caller.
   if ctx.unwind.len == 0: return
+  ctx.movesSp
   let steps = ctx.unwind[^1].steps
   for i in countdown(steps.len - 1, 0):
     let st = steps[i]
@@ -297,6 +299,7 @@ proc genTailcallMarkerX64(n: var Cursor; ctx: var GenContext) =
   else:
     labId = LabelId(sym.offset)
   ctx.buf.emitJmp(labId)
+  ctx.procLeft = true
   ctx.callContext.callEmitted = true
   inc n                   # past the `(tailcall)` head
 
@@ -536,7 +539,11 @@ proc genLoopX64(n: var Cursor; ctx: var GenContext) =
   # `loop`" true. (The legacy `(loop <pre> <condflag> <body>)` cfvar form below is unused.)
   if atTag(n, StmtsTagId):
     let lStart = ctx.buf.createLabel()
+    if ctx.live.enabled:
+      ctx.loops.add ("", int(lStart), -1, "")
     ctx.buf.defineLabel(lStart)
+    if ctx.live.enabled:
+      for b in LiveEntryNop: ctx.buf.data.add b
     genStmtX64(n, ctx)                 # the body (contains the forward break/exit jmp)
     # `(loop (stmts …) (jl))`: a BOTTOM-TESTED loop. The back-edge is the named
     # conditional jump, on the flags the body's last instruction left; falling
@@ -640,7 +647,8 @@ proc genKillX64(n: var Cursor; ctx: var GenContext) =
     if isXmmTagEnum(sym.reg):
       ctx.xmmBindings.del(tagToXmm(sym.reg))
     else:
-      ctx.regBindings.del(tagToRegister(sym.reg, n))
+      let reg = tagToRegister(sym.reg, n)
+      ctx.regBindings.del(reg)
 
   # Remove from scope to ensure it's not used again
   ctx.scope.undefine(sym.name)
@@ -866,10 +874,11 @@ proc parseDefReg(n: var Cursor; ctx: var GenContext; mnemonic: string): x86.Regi
   else:
     error(mnemonic & " destination must be a register", n)
 
-proc genInstX64(n: var Cursor; ctx: var GenContext) =
+proc emitInstX64(n: var Cursor; ctx: var GenContext) =
   if n.kind != TagLit: error("Expected instruction", n)
   let instTag = tagToX64Inst(n.tag)
   let start = n
+  noteCalls ctx, n
 
   let declTag = tagToNifasmDecl(n.tag)
   case declTag
@@ -989,7 +998,12 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
   of IteX64:
     genIteX64(n, ctx)
   of LoopX64:
+    let at = ctx.loops.len
     genLoopX64(n, ctx)
+    if ctx.loops.len > at:
+      let last = ctx.buf.createLabel()
+      ctx.buf.defineLabel(last)
+      ctx.loops[at].stop = int(last)
   of JtrueX64:
     genJtrueX64(n, ctx)
   of KillX64:
@@ -1789,6 +1803,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
   # Stack
   of PushX64:
     inc n
+    ctx.movesSp
     if n.kind == TagLit and rawTagIsX64Reg(n.tag) and n.tag == R11TagId:
       # A raw r11 is refused everywhere else (`parseOperand`): there it would be
       # a value left untracked in the staging bridge. A push SAVES the register
@@ -1811,6 +1826,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
 
   of PopX64:
     inc n
+    ctx.movesSp
     if n.kind == TagLit and rawTagIsX64Reg(n.tag) and n.tag == R11TagId:
       x86.emitPop(ctx.buf.data, x86.R11)      # the restore of the save above
       inc n
@@ -1981,6 +1997,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
         else:
           labId = LabelId(tsym.offset)
         ctx.buf.emitJmp(labId)
+        ctx.procLeft = true
         return
     let op = parseOperand(n, ctx, takesAddress = true)
     if op.kind == okMem:
@@ -2142,6 +2159,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
   of RetX64:
     inc n
     x86.emitRet(ctx.buf.data)
+    ctx.procLeft = true
   of LabX64:
     # (lab :label)
     inc n
@@ -2824,6 +2842,10 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
                 of Prefetcht2X64: 3
                 else: 0
     x86.emit0FGroupMem(ctx.buf.data, 0x18, digit, op.mem)
+
+proc genInstX64(n: var Cursor; ctx: var GenContext) =
+  emitInstX64(n, ctx)
+  trackSp ctx
 
 proc genInstNodeX64*(n: var Cursor; ctx: var GenContext) =
   withListingRow(ctx, n): genInstX64(n, ctx)

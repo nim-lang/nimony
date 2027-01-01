@@ -320,7 +320,7 @@ proc genGlobal*(g: var CodeGen; nifName: SymId; decl: Cursor) =
 proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                   windows = false; crtEntry = false; freebsd = false;
                   facts: seq[string] = @[]; strict = false; efi = false;
-                  freestanding = false): string =
+                  freestanding = false; reloadable = false): string =
   ## Compile a parsed Leng module to x86-64 asm-NIF text — Linux/ELF by default, or
   ## Windows/PE when `windows`, which nifasm's `win_x64` target assembles to a static
   ## `.exe` whose imports bind through the import table (each extern's own
@@ -347,6 +347,7 @@ proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   g.prog = collect(buf, inputPath, tags, windows = windows, crtEntry = crtEntry,
                    freebsd = freebsd, facts = facts, efi = efi, freestanding = freestanding)
   g.prog.strictLeng = strict
+  g.prog.reloadable = reloadable
   g.adoptProgram()
   g.ab.tree StmtsX64:
     g.ab.tree ArchD:
@@ -379,6 +380,11 @@ proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
       # object or of libc. After the types, like the Windows externs above.
       # (A UEFI image declares none: a call to one is refused where it is
       # generated, see `checkImportLib`.)
+      if crtEntry and not freebsd:
+        # For an executable that nifasm makes itself. The system linker has its own
+        # list, and nifasm's object does not mention these.
+        g.ab.tree ImpD: g.ab.str "libc.so.6"
+        g.ab.tree ImpD: g.ab.str "libm.so.6"
       for i in 0 ..< g.prog.externOrder.len:
         let ex = g.prog.externOrder[i]
         g.emitSysvExtproc(ex)

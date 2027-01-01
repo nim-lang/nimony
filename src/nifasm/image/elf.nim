@@ -90,7 +90,11 @@ const
   EM_X86_64* = 62.Elf64_Half
   EM_AARCH64* = 183.Elf64_Half
 
-  PT_LOAD = 1.Elf64_Word
+  PT_LOAD* = 1.Elf64_Word
+  PT_DYNAMIC* = 2.Elf64_Word
+  PT_INTERP* = 3.Elf64_Word
+  PT_TLS* = 7.Elf64_Word
+  PT_GNU_STACK* = 0x6474e551.Elf64_Word
   PF_X* = 1.Elf64_Word
   PF_W* = 2.Elf64_Word
   PF_R* = 4.Elf64_Word
@@ -110,6 +114,18 @@ const
   SHF_INFO_LINK* = 0x40.Elf64_Xword
   SHF_TLS* = 0x400.Elf64_Xword
 
+  # What the dynamic linker is told, as pairs of a tag and a value
+  DT_NULL* = 0'u64
+  DT_NEEDED* = 1'u64
+  DT_STRTAB* = 5'u64
+  DT_SYMTAB* = 6'u64
+  DT_RELA* = 7'u64
+  DT_RELASZ* = 8'u64
+  DT_RELAENT* = 9'u64
+  DT_STRSZ* = 10'u64
+  DT_SYMENT* = 11'u64
+  DT_DEBUG* = 21'u64      ## filled in by the dynamic linker, for a debugger
+
   # Symbol binding / type, packed into `st_info` as `(bind shl 4) or typ`.
   STB_LOCAL* = 0'u8
   STB_GLOBAL* = 1'u8
@@ -122,6 +138,7 @@ const
   # x86-64 psABI relocation types (the ones a relocatable object from nifasm uses).
   R_X86_64_64* = 1'u32          ## S + A, 64-bit absolute
   R_X86_64_PC32* = 2'u32        ## S + A - P
+  R_X86_64_GLOB_DAT* = 6'u32     ## S, into a slot the dynamic linker fills
   R_X86_64_TPOFF32* = 23'u32    ## offset in the static TLS block (local exec)
   R_X86_64_GOTPCRELX* = 41'u32  ## G + GOT + A - P, relaxable `call *sym@GOTPCREL(%rip)`
 

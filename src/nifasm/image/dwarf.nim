@@ -35,7 +35,7 @@
 ##    a loaded segment. See the segment comment in `assembler.nim`.
 
 import std / [assertions, algorithm]
-import tracetable
+import tracetable, framewalk
 export tracetable
 
 type
@@ -72,6 +72,12 @@ type
     name*: string         ## the NIF symbol — what a `bt` frame is labelled with
     start*, stop*: int    ## code positions of the proc's first and one-past-last byte
     steps*: seq[CfiStep]
+    moved*: seq[(int, int)]
+                          ## where SP is not what the prologue made it, as the frame
+                          ## is being taken down: from the start of the first
+                          ## instruction that does so to the end of the one that
+                          ## leaves the proc (-1: not seen yet)
+    irregular*: bool      ## it moves SP in some other way
 
   DwarfArch* = enum
     dwX64, dwA64
@@ -247,6 +253,18 @@ proc bodyCfaOff(p: ProcUnwind; arch: DwarfArch): int =
   ## `pass2Proc` seeds `cfaOff` with.
   result = (if arch == dwA64: 0 else: 8)
   if p.steps.len > 0: result = int(p.steps[^1].cfaOff)
+
+proc frameRows*(p: ProcUnwind; arch: DwarfArch): seq[FrameRow] =
+  ## Where the return address is at every single instruction, not only at the calls.
+  ## Nothing for AArch64, where it can be in the link register, and nothing for a proc
+  ## that does not keep to the fixed frame.
+  result = @[]
+  if arch == dwA64 or p.irregular: return
+  result.add FrameRow(at: 0, cfaOff: 8)
+  for s in p.steps: result.add FrameRow(at: s.at - p.start, cfaOff: int(s.cfaOff))
+  for (start, stop) in p.moved:
+    result.add FrameRow(at: start - p.start, cfaOff: 0)
+    result.add FrameRow(at: stop - p.start, cfaOff: bodyCfaOff(p, arch))
 
 proc collectTraceProcs*(unwind: openArray[ProcUnwind]; arch: DwarfArch): seq[TraceProc] =
   ## The runtime trace table's rows, in ascending code order — which is what lets

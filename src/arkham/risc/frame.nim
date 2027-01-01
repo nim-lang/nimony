@@ -301,7 +301,8 @@ proc computeFrameSaves(g: var CodeGen; hasCall: bool) =
 proc computeFrame*(g: var CodeGen; hasCall: bool) =
   g.frameRegs = @[]
   for r in g.md.intCalleeSaved:
-    if r in g.plan.usedCallee: g.frameRegs.add r
+    if r in g.plan.usedCallee or g.wholeFrame: g.frameRegs.add r
+  if g.wholeFrame: g.plan.hasStackVars = true
   # NO padding here for `PairFrame`: `frameRegs` is now the registers the
   # allocator actually handed out, and the pair-parity that needs a filler is the
   # SAVE LIST's, which also carries lr (and sometimes fp). `computeFrameSaves`
@@ -318,7 +319,7 @@ proc computeFrame*(g: var CodeGen; hasCall: bool) =
       if r != g.md.linkReg and r notin g.frameRegs: g.frameRegs.add r
   g.frameFRegs = @[]
   for f in g.md.floatCalleeSaved:
-    if f in g.plan.usedCalleeF: g.frameFRegs.add f
+    if f in g.plan.usedCalleeF or g.wholeFrame: g.frameFRegs.add f
   if g.md.frameStyle == PairFrame and g.frameFRegs.len mod 2 == 1:  # pad SIMD saves too
     for f in g.md.abiFloatCalleeSaved:            # the ABI list, as above
       if f notin g.plan.usedCalleeF: (g.frameFRegs.add f; break)

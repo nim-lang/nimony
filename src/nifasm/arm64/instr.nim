@@ -16,9 +16,10 @@ import std / [tables, sets, assertions]
 import nifcore
 import "../core" / [context, sem, gvarlayout, cursors, diagnostics, typecheck, typesem, modules,
                     listing, emit, tags, model, tagconv, decls,
-                    tagpool, stackslots, relocs, buffers]
+                    tagpool, stackslots, relocs, buffers, livecalls]
 import encoder as arm64
 import regs, operands
+from "../core/livestate" import LiveVeneerSize
 
 include compat2   # getOrQuit on host Nim
 
@@ -345,7 +346,13 @@ proc genLoopA64(n: var Cursor; ctx: var GenContext) =
   # the x64 `genLoopX64`). The legacy `(loop <pre> <condflag> <body>)` form below is unused.
   if atTag(n, StmtsTagId):
     let lStart = ctx.buf.createLabel()
+    if ctx.live.enabled:
+      # Like at the entry of a proc: the room for the way to another version, and the nop.
+      ctx.loops.add ("", int(lStart), -1, "")
+      ctx.buf.emitB(lStart)
+      for _ in 0 ..< LiveVeneerSize div 4: emitNop(ctx.buf.data)
     ctx.buf.defineLabel(lStart)
+    if ctx.live.enabled: emitNop(ctx.buf.data)
     genStmtA64(n, ctx)                 # the body (contains the forward break/exit branch)
     # `(loop (stmts …) (blt))`: bottom-tested, see the x64 twin.
     var kids = sub(loopNode)
@@ -428,7 +435,8 @@ proc genKillA64(n: var Cursor; ctx: var GenContext) =
     if isA64FpRegTag(sym.reg):
       ctx.a64FRegBindings.del(tagToFloatRegA64(sym.reg))
     else:
-      ctx.a64RegBindings.del(tagToRegisterA64(sym.reg, n))
+      let reg = tagToRegisterA64(sym.reg, n)
+      ctx.a64RegBindings.del(reg)
   ctx.scope.undefine(sym.name)
   inc n
 
@@ -614,6 +622,7 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
   if n.kind != TagLit: error("Expected instruction", n)
   let instTag = tagToA64Inst(n.tag)
   let start = n
+  noteCalls ctx, n
 
   let declTag = tagToNifasmDecl(n.tag)
   case declTag
@@ -713,7 +722,12 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
   of IteA64:
     genIteA64(n, ctx)
   of LoopA64:
+    let at = ctx.loops.len
     genLoopA64(n, ctx)
+    if ctx.loops.len > at:
+      let last = ctx.buf.createLabel()
+      ctx.buf.defineLabel(last)
+      ctx.loops[at].stop = int(last)
   of JtrueA64:
     genJtrueA64(n, ctx)
   of KillA64:

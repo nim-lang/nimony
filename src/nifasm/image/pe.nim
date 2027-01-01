@@ -132,6 +132,7 @@ const
   IMAGE_FILE_MACHINE_ARM64* = 0xAA64'u16
 
   # File characteristics
+  IMAGE_FILE_RELOCS_STRIPPED* = 0x0001'u16
   IMAGE_FILE_EXECUTABLE_IMAGE* = 0x0002'u16
   IMAGE_FILE_LARGE_ADDRESS_AWARE* = 0x0020'u16
 
@@ -192,6 +193,7 @@ type
     ## an address baked INTO the image can be computed.
     imageBase*: uint64
     textRva*, dataRva*: uint32
+    iatRvas*: seq[uint32]  ## of the slot of each extern, by its `gotSlot`
 
   AbsSite* = object
     ## An 8-byte ABSOLUTE address baked into the image by the `patch` hook (a
@@ -389,8 +391,12 @@ proc writePE*(code: var Buffer; dataImage: var seq[byte]; bssSize: int;
               unwind: seq[ProcUnwind] = @[];
               tlsTemplate: seq[byte] = @[];
               tlsIndexDataOff: int = -1;
-              subsystem = IMAGE_SUBSYSTEM_WINDOWS_CUI) {.canRaise.} =
-  ## Write a PE executable file.
+              subsystem = IMAGE_SUBSYSTEM_WINDOWS_CUI;
+              isFixed = false): PeLayout {.canRaise.} =
+  ## Write a PE executable file. Returns where everything is.
+  ##
+  ## `isFixed`: the image is at its preferred base or does not start at all. What
+  ## `nifexec` runs has to be, as later code is linked against its addresses.
   ##
   ## `dataImage` is the writable data section's initial contents (`bssSize` bytes; a
   ## shorter seq is zero-extended). `patch`, if given, runs once the section RVAs are
@@ -648,8 +654,8 @@ proc writePE*(code: var Buffer; dataImage: var seq[byte]; bssSize: int;
 
   # The layout is settled: let the caller bake its addresses in before anything is
   # written. Everything else nifasm emits is RIP-relative and needed no layout.
-  if patch != nil:
-    patch(PeLayout(imageBase: DEFAULT_IMAGE_BASE, textRva: textRva, dataRva: dataRva))
+  result = PeLayout(imageBase: DEFAULT_IMAGE_BASE, textRva: textRva, dataRva: dataRva)
+  if patch != nil: patch(result)
 
   # Build the .reloc section. Windows requires a valid one whenever DYNAMIC_BASE is
   # set — and it must genuinely list every ABSOLUTE field the image contains, or a
@@ -735,6 +741,10 @@ proc writePE*(code: var Buffer; dataImage: var seq[byte]; bssSize: int;
     headersSize,
     subsystem
   )
+  if isFixed:
+    fileHeader.Characteristics = fileHeader.Characteristics or IMAGE_FILE_RELOCS_STRIPPED
+    optHeader.DllCharacteristics = optHeader.DllCharacteristics and
+      not (IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA or IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE)
 
   # Set import directory in data directory
   if hasExtProcs:
@@ -748,8 +758,9 @@ proc writePE*(code: var Buffer; dataImage: var seq[byte]; bssSize: int;
     optHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS].Size = TlsDirSize
 
   # Set base relocation directory
-  optHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress = relocRva
-  optHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size = relocSize
+  if not isFixed:
+    optHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress = relocRva
+    optHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size = relocSize
 
   # The exception directory addresses the FUNCTION TABLE only — its size is the
   # table's, not the section's, since the `UNWIND_INFO` blobs share the section
@@ -933,6 +944,7 @@ proc writePE*(code: var Buffer; dataImage: var seq[byte]; bssSize: int;
           inc iatSlotIndex
       # Account for null terminator after each library's IAT entries
       inc iatSlotIndex
+    result.iatRvas = slotToRva
 
     # Patch IAT call relocations
     for reloc in code.relocs:
