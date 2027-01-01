@@ -115,9 +115,9 @@ the program does not ask within the two seconds: the program has to stay right e
 
 Every word is taken for an address, so a number that looks like one can cause a
 refusal without need. So can what a call that is over left on the stack, with one
-exception: on Linux `nifasm` also records how large the frame of every proc is, and
-return addresses count only where the calls in progress keep theirs. On macOS the
-frames of the system libraries are in between, and all of them count. The search does not know about addresses the program hides, as
+exception: `nifasm` also records how large the frame of every proc is, and return addresses count
+only where the calls in progress keep theirs. In a thread that is stopped in a system library they
+all count, as the frames of that are not known. The search does not know about addresses the program hides, as
 in the low bits of a word, at an address that is not a multiple of 8, beyond the first 16 bytes of an x86-64 vector register, or in a file.
 The program is stopped while its memory is read, which takes longer the more it uses.
 

@@ -256,15 +256,19 @@ proc bodyCfaOff(p: ProcUnwind; arch: DwarfArch): int =
 
 proc frameRows*(p: ProcUnwind; arch: DwarfArch): seq[FrameRow] =
   ## Where the return address is at every single instruction, not only at the calls.
-  ## Nothing for AArch64, where it can be in the link register, and nothing for a proc
-  ## that does not keep to the fixed frame.
+  ## Nothing for a proc that does not keep to the fixed frame. On AArch64 it is not known
+  ## as long as it is only in the link register.
   result = @[]
-  if arch == dwA64 or p.irregular: return
-  result.add FrameRow(at: 0, cfaOff: 8)
-  for s in p.steps: result.add FrameRow(at: s.at - p.start, cfaOff: int(s.cfaOff))
+  if p.irregular: return
+  var saved = arch == dwX64
+  result.add FrameRow(at: 0, cfaOff: if saved: 8 else: 0)
+  for s in p.steps:
+    for r in s.saves:
+      if r.reg == 30 and not r.isFloat and r.cfaOff == -8: saved = true
+    result.add FrameRow(at: s.at - p.start, cfaOff: if saved: int(s.cfaOff) else: 0)
   for (start, stop) in p.moved:
     result.add FrameRow(at: start - p.start, cfaOff: 0)
-    result.add FrameRow(at: stop - p.start, cfaOff: bodyCfaOff(p, arch))
+    result.add FrameRow(at: stop - p.start, cfaOff: if saved: bodyCfaOff(p, arch) else: 0)
 
 proc collectTraceProcs*(unwind: openArray[ProcUnwind]; arch: DwarfArch): seq[TraceProc] =
   ## The runtime trace table's rows, in ascending code order — which is what lets
