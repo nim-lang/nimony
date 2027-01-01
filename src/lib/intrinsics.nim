@@ -499,10 +499,7 @@ type
   IntrinsicRow* = object
     cls*: IntrinsicClass
     targets*: set[TargetArch]  ## where the opcode exists at all
-    exts*: set[CpuExtension]   ## extensions the lowering requires on targets
-                               ## whose CPU row lists them (`{}` = ungated);
-                               ## enforced beside the `targets` check in the
-                               ## emitters (`missingExts` in machinedesc.nim)
+    exts*: set[CpuExtension]   ## required extensions on targets listing them
     arity*: int                     ## number of *source* operands (= params)
     params*: array[MaxOperands, PatKind]
     roles*: array[MaxOperands, OperandRole]
@@ -731,9 +728,7 @@ const
     # they are strictly `inout` on the machine. The row declares the result a
     # pure `out` with "src = 0 is undefined", matching `__builtin_ctz`: a
     # per-row judgement recorded once here instead of rediscovered by every
-    # caller. (`tzcnt`/`lzcnt` define the zero case but are BMI/LZCNT-gated
-    # spellings, so these rows stay with the baseline forms; `popcnt` below
-    # is gated on `cePopcnt`.)
+    # caller. (`tzcnt`/`lzcnt` are gated spellings; `popcnt` below gates on `cePopcnt`.)
     IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
@@ -762,8 +757,8 @@ const
                  widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
 
     # ── AArch64 ────────────────────────────────────────────────────────────
-    # Three-address, so no tie. `clz(rbit(x))` is the a64 `Ctz`. RV32 claims
-    # `clz` and `rev` gated on Zbb (32-bit only there); `rbit` stays A64-only.
+    # Three-address, so no tie. `clz(rbit(x))` is the a64 `Ctz`; RV32's
+    # `clz`/`rev` gate on Zbb; `rbit` stays A64-only.
     IntrinsicRow(cls: icPinned, targets: {A64, Rv32}, exts: {ceZbb}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),

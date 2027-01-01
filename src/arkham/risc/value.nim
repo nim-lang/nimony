@@ -5294,8 +5294,7 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
     g.ab.tree ClzA64: (g.emReg res.r; g.emReg res.r; g.ab.intLit bits)
   of RevOp, BswapOp:
     if g.md.arch == Rv32:
-      # Pinned `rev` only: portable `Bswap` does not claim RV32, and the
-      # `exts` guard above refused `rev` without Zbb.
+      # Pinned `rev` only (`Bswap` doesn't claim RV32); guard refused it sans Zbb.
       if bits == 64:
         lengError c, "`rev` on RV32 is 32-bit only; guard the call with a " &
                   "`when`", lengInfo(c)

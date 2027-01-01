@@ -899,16 +899,13 @@ proc genInstRv(n: var Cursor; ctx: var GenContext) =
       error("RV32 clz supports 32-bit operands only", n)
     rv.emitClz(ctx.buf.data, regOfRv(dst, "destination", n), toRegRv(ctx, src, n))
   of CtzRv:
-    # `(ctz D S)` — Zbb count trailing zeros, the RV32-only twin of `(cpop …)`:
-    # no width operand, and a 64-bit operand is split by the caller.
+    # `(ctz D S)` — Zbb count trailing zeros (RV32-only twin of `(cpop …)`).
     inc n
     let dst = parseDestRv(n, ctx)
     let src = parseOperandRv(n, ctx)
     rv.emitCtz(ctx.buf.data, regOfRv(dst, "destination", n), toRegRv(ctx, src, n))
   of RevRv:
-    # `(rev D S N)` — Zbb byte reverse. The N operand is shared with the
-    # A64/M-instruction row; RV32 has only the 32-bit form, so a wider
-    # request is refused rather than silently narrowed.
+    # `(rev D S N)` — Zbb byte reverse; RV32 accepts only N=32, wider is refused.
     inc n
     let dst = parseDestRv(n, ctx)
     let src = parseOperandRv(n, ctx)

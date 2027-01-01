@@ -518,11 +518,8 @@ template dontCare*: Location =
   Location(kind: Undef)
 
 func missingExts*(md: MachineDesc; row: IntrinsicRow): set[CpuExtension] =
-  ## Extensions `row`'s lowering here requires but this invocation did not
-  ## assert. A kind gates only when this machine's CPU row lists it
-  ## (`ceZbb` is RISC-V-family, so the same row is baseline on A64):
-  ## kinds are namespaced by ISA in the registry, so one set on the row
-  ## expresses baseline-on-one-target and gated-on-another.
+  ## Extensions `row` here requires but this invocation did not assert.
+  ## A kind gates only if this CPU's row lists it (kinds are ISA-namespaced).
   result = (row.exts * CpuInfos[md.cpu].extensions) - md.extensions
 
 func missingExtsError*(op: IntrinsicOp; missing: set[CpuExtension]): string =

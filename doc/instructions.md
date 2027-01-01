@@ -57,12 +57,9 @@ and not as a table because `gen_instructions` reads *every* line beginning with
   this question and are answered: RV32 mints `(lrw …)`/`(scw …)` rather than
   reusing them, because a second enum on an `A64Inst`-only row lifts it out of the
   late block and shifts every shared id after it.)
-* **`(rbit …)`** — Zbb, still outstanding: RV32I has no encoding for it, so
-  this is a question about the baseline ISA rather than about a spelling.
-  `(rev …)` is that same question answered: its shared row now names `RvInst`
-  at 32 bits only, emitted only with `--cpuExtension:zbb` (the C builtin has
-  a software fallback on the baseline), and `(ctz …)` joins `(cpop …)` as an
-  RV32-only row at the end of the table.
+* **`(rbit …)`** — outstanding: no RV32 encoding exists. `(rev …)` is answered:
+  shared row names `RvInst` at 32 bits, gated on `--cpuExtension:zbb`; `(ctz …)`
+  joins `(cpop …)` as an RV32-only row.
 * **`(csellt …)` and the `csel*`/`cset*` family** — Zicond, also absent from the
   baseline. So `CondSelect` stays absent and a select lowers to the branch
   diamond Cortex-M already ships on.
@@ -614,7 +611,7 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(popcnt D S N)`      | X64Inst                     | population count: D = number of set bits in S; `N` is the operand size in bits (32 or 64) |
 | `(clz D S N)`         | A64Inst, MInst, RvInst | count leading zeros: D = number of leading zero bits of S; `N` is the operand size in bits (32 or 64). RV32 accepts only `N=32` and the Zbb encoding is selected only with `--cpuExtension:zbb` |
 | `(rbit D S N)`        | A64Inst, MInst | reverse bit order of S into D (with `clz` this is a count-trailing-zeros); `N` is the operand size in bits |
-| `(rev D S N)`         | A64Inst, MInst, RvInst | reverse byte order of S into D; `N` is the operand size in bits (32 or 64). RV32 accepts only `N=32` and the Zbb encoding is selected only with `--cpuExtension:zbb` |
+| `(rev D S N)`         | A64Inst, MInst, RvInst | reverse byte order of S into D; `N` = operand bits. RV32: `N=32` only, gated on `--cpuExtension:zbb` |
 | `(casejmp S T ...)`   | X64Inst, A64Inst, MInst, RvInst | computed-goto case dispatch: the `(stmts ...)` children are the branch bodies, NOP-padded to the measured uniform slot size N, so no lookup table and no memory load. S holds the 0-based slot index; S and T are destroyed. Every branch must end in a terminating jump (the pad NOPs are never executed) and must not define a label at its very end. Thumb uses `(casejmp S (stmts ...)+)` instead: `tbh` reads a halfword offset table that follows it, so there is no scratch and no padding |
 | `(js L)`              | X64Inst                     | jump if sign (SF=1: the result was negative) |
 | `(jns L)`             | X64Inst                     | jump if not sign (SF=0) |
@@ -819,4 +816,4 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(clgi)`               | X64Inst | x86-64 (AMD SVM): clear the global interrupt flag: no interrupt, NMI or SMI is taken until `(stgi)`. Ring 0 only |
 | `(stgi)`               | X64Inst | x86-64 (AMD SVM): set the global interrupt flag again |
 | `(invlpga)`            | X64Inst | x86-64 (AMD SVM): invalidate the TLB entry for the guest-virtual address in RAX under the ASID in ECX. Ring 0 only |
-| `(ctz D S)`            | RvInst | Zbb count trailing zeros of S into D. Not part of the baseline RV32IMAFD target; Arkham emits it only when `--cpuExtension:zbb` is given |
+| `(ctz D S)`            | RvInst | Zbb count trailing zeros of S into D; gated on `--cpuExtension:zbb` |
