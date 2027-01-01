@@ -8,17 +8,20 @@
 ## Runs a natively compiled program and replaces its code while it runs.
 ##
 ##   nifexec run [--build:CMD] main.asm.nif [-- program arguments]
-##   nifexec reload [--at-call] main.asm.nif
+##   nifexec reload main.asm.nif
 ##
 ## `run` links the program with nifasm's `--live-state`, starts it as a traced
 ## child and waits. `reload`, from another terminal (or an agent), makes it run
 ## CMD — the `nimony n` that brings the `.asm.nif` files up to date — then
 ## `nifasm --live-patch`, and write the result into the child. `reload` prints
 ## what happened and exits with 0 (applied), 3 (refused: the program runs on,
-## unchanged) or 1 (the build failed: ditto). With `--at-call` the new version is
-## applied only while the program waits in `maybeHotCodeReload`.
+## unchanged) or 1 (the build failed: ditto).
 ##
-## The program itself is not involved: no agent thread, no table of pointers, no
+## The program says where its code can change: the new version is applied only while it
+## waits in `maybeHotCodeReload` (`std/livereload`). What is being executed then goes on
+## in its old code, and every call from there on gets the new one.
+##
+## Nothing else of the program is involved: no agent thread, no table of pointers, no
 ## writable code page. It is stopped while it is written to. All a proc contributes
 ## is the nop it starts with. How to do that is up to `child_linux` and
 ## `child_macos`.
@@ -42,7 +45,6 @@ type
     ## What `nifasm --live-patch` wrote, see `image/writelive`.
     writes: seq[(uint64, seq[byte])]
     jumps: seq[(uint64, uint64)]
-    loops: seq[Loop]
     old: seq[OldCode]
     current: seq[string]      ## for each of `old`: the digest of the new version, if any
     moves: seq[Move]
@@ -55,7 +57,6 @@ type
   Session = object
     mainNif, exe, state, patch, request, response, build: string
     old: seq[OldCode]
-    loops: seq[Loop]
     known: Table[uint64, int]        ## start of an old proc -> index in `old`
     current: Table[string, string]   ## proc -> digest of its newest version
     generation: int
@@ -113,22 +114,7 @@ proc wordsInUse(c: Child; s: Session): seq[uint64] =
   for stack in stacks(c):
     for w in wordsInUse(s.frames, stack): result.add w
 
-proc leaves(s: Session; address: uint64): bool =
-  ## Whether the code at `address` is in a loop whose next round is in the newest version.
-  ## From each version one gets to the next one only.
-  result = false
-  for l in s.loops:
-    if address >= l.enter and address < l.stop:
-      if l.generation == s.generation or leaves(s, l.next): return true
-
-proc comesToLoop(s: Session; o: OldCode; address: uint64): bool =
-  ## Whether `o`, which goes on from `address`, can get to a loop that leaves for the newest version.
-  result = false
-  let first = o.start + uint64(earliest(o, int(address - o.start)))
-  for l in s.loops:
-    if l.start >= o.start and l.stop <= o.stop and l.stop > first and leaves(s, l.start): return true
-
-proc stillRunning(c: Child; s: Session): tuple[waiting, ahead, soon: seq[string], stay: seq[(int, int)]] =
+proc stillRunning(c: Child; s: Session): tuple[waiting: seq[string], stay: seq[(int, int)]] =
   ## The procs a stopped thread executes in a version that differs from the
   ## newest one. A new version is reached by CALLING it, so a loop that never
   ## returns goes on as it was; the user has to hear about that instead of a
@@ -136,22 +122,15 @@ proc stillRunning(c: Child; s: Session): tuple[waiting, ahead, soon: seq[string]
   ## return address: a stale one can cause a needless note, never hide a needed
   ## one. The start of a proc is something else: its value, or a suspended call on
   ## its way through the scheduler, and nifasm has a note about those.
-  ## `soon`: in a loop that goes on with the new version when it comes to its start.
-  ## `ahead`: not in such a loop, but it can still come to one.
-  ## `stay`: where those of `waiting` and `ahead` are, see `callsNew`.
-  result = (@[], @[], @[], @[])
+  ## `stay`: where they are, see `callsNew`.
+  result = (@[], @[])
   let words = wordsInUse(c, s)
   for i, o in s.old:
     if o.digest != s.current.getOrDefault(o.name, o.digest):
       for w in words:
         if w > o.start and w < o.stop:
-          if leaves(s, w):
-            if shown(o) notin result.soon: result.soon.add shown(o)
-          else:
-            result.stay.add (i, int(w - o.start))
-            if comesToLoop(s, o, w):
-              if shown(o) notin result.ahead: result.ahead.add shown(o)
-            elif shown(o) notin result.waiting: result.waiting.add shown(o)
+          result.stay.add (i, int(w - o.start))
+          if shown(o) notin result.waiting: result.waiting.add shown(o)
 
 proc callsNew(s: Session; stay: seq[(int, int)]): seq[(string, string)] =
   ## The old procs that go on from `stay`, each with a proc it can still call and gets in
@@ -194,13 +173,6 @@ proc readPatch(s: Session): Patch =
     of "jump":
       let old = uint64(takeInt(c))
       result.jumps.add (old, uint64(takeInt(c)))
-    of "loop":
-      let start = takeInt(c)
-      let size = takeInt(c)
-      let room = takeInt(c)
-      result.loops.add Loop(enter: uint64(start - room), start: uint64(start),
-                            stop: uint64(start + size), next: uint64(takeInt(c)),
-                            generation: s.generation + 1)
     of "version":
       let start = takeInt(c)
       var o = OldCode(start: uint64(start), stop: uint64(start + takeInt(c)),
@@ -251,11 +223,11 @@ proc obstacle(c: Child; s: Session; k: var Checker; dataEnd: uint64): tuple[why:
         result.lasting = true
         return
 
-proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var int64): string =
+proc stopForMoves(c: var Child; s: Session; p: Patch): string =
   ## Stop the child where the globals can move. What is in the way is mostly a
-  ## proc that will have returned a moment later. `paused` is how long all the
-  ## attempts together held it, in nanoseconds. Of the reasons a lasting one is told, else the one that
-  ## was in the way most often: at the last attempt it can be a proc that runs for a moment.
+  ## proc of another thread that will have returned a moment later. Of the reasons a lasting
+  ## one is told, else the one that was in the way most often: at the last attempt it can be
+  ## a proc that runs for a moment.
   result = ""
   var code = p.old
   for o in s.old:
@@ -267,24 +239,20 @@ proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var int64): string
           code[i].generation = o.generation
           again = true
     if not again: code.add o
-  var k = initChecker(code, p.moves, p.types, s.loops & p.loops)
+  var k = initChecker(code, p.moves, p.types)
   let start = getMonoTime()
   var tries = 0
   var lasting = ""
   var reasons = initCountTable[string]()
   while true:
-    let stopped = getMonoTime()
     stopAll c
     if c.ended: return
     let o = obstacle(c, s, k, p.dataEnd)
-    if o.why.len == 0:
-      paused += (getMonoTime() - stopped).inNanoseconds
-      return ""
+    if o.why.len == 0: return ""
     if o.lasting: lasting = o.why
     reasons.inc o.why
     result = if lasting.len > 0: lasting else: reasons.largest.key
     resumeAll c
-    paused += (getMonoTime() - stopped).inNanoseconds
     if (getMonoTime() - start).inMilliseconds > Patience: return
     inc tries
     let next = getMonoTime() + initDuration(milliseconds = 1 + tries mod 13)
@@ -294,7 +262,7 @@ proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var int64): string
 
 proc writeReloadState(c: Child; s: Session; value: byte) =
   # Both systems are little-endian, and the values are small.
-  if s.reloadState != 0: writeMem c, s.reloadState, [value]
+  writeMem c, s.reloadState, [value]
 
 proc awaitCall(c: var Child; s: Session): bool =
   ## Have the program wait in `maybeHotCodeReload`, see `std/livereload`. False if it does
@@ -330,9 +298,9 @@ proc moveGlobals(c: Child; p: Patch) =
     for (src, dest, size) in m.parts:
       writeMem c, m.new + uint64(dest), was.toOpenArray(src, src + size - 1)
 
-proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting, ahead, soon: seq[string], stay: seq[(int, int)]] =
+proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting: seq[string], stay: seq[(int, int)]] =
   ## The child is stopped. All new code and data first, the jumps to it last.
-  result = (@[], @[], @[], @[], @[])
+  result = (@[], @[], @[])
   for (vaddr, data) in p.writes: writeMem c, vaddr, data
   moveGlobals c, p
   for i, o in p.old:
@@ -344,11 +312,8 @@ proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting, ahead, s
     s.current[o.name] = p.current[i]
     if o.digest != p.current[i] and shown(o) notin result.changed: result.changed.add shown(o)
   inc s.generation
-  var jumps = p.jumps
-  for l in p.loops: jumps.add (l.start, l.next)
-  redirect c, jumps
-  for l in p.loops: s.loops.add l
-  (result.waiting, result.ahead, result.soon, result.stay) = stillRunning(c, s)
+  redirect c, p.jumps
+  (result.waiting, result.stay) = stillRunning(c, s)
 
 proc ms(d: Duration): string = formatFloat(d.inMicroseconds.float / 1000, ffDecimal, 1) & " ms"
 
@@ -439,7 +404,8 @@ proc replacedLibs(c: Child; s: var Session): seq[string] =
 proc handle(c: var Child; s: var Session): string =
   ## One reload, as the text of its response; the first line is the exit code.
   let t0 = getMonoTime()
-  let atCall = onRaiseQuit(readFile(s.request)) == "at-call"
+  if s.reloadState == 0:
+    return "3\nrefused: the program does not import `std/livereload`, so it never calls `maybeHotCodeReload`\n"
   if s.build.len > 0:
     let (o, code) = exec(c, s.build, s.response & ".log")
     if c.ended: return ""
@@ -466,17 +432,13 @@ proc handle(c: var Child; s: var Session): string =
   for o in patch.old: s.frames.add o.start, int(o.stop - o.start), o.frame
   s.frames.finish
   let t2 = getMonoTime()
-  let waits = s.reloadState != 0 and awaitCall(c, s)
+  let waits = awaitCall(c, s)
   if c.ended: return ""
-  if atCall and not waits:
-    let why =
-      if s.reloadState == 0: "it does not import `std/livereload`"
-      else: "it did not call `maybeHotCodeReload` within " & $(Patience div 1000) & " s"
-    return "3\nrefused: the program is not at a call, " & why & "\n"
+  if not waits:
+    return "3\nrefused: the program did not call `maybeHotCodeReload` within " & $(Patience div 1000) & " s\n"
   let called = getMonoTime()
-  var paused = 0'i64                            # nanoseconds
   if patch.moves.len > 0 or patch.types.len > 0:
-    let why = stopForMoves(c, s, patch, paused)
+    let why = stopForMoves(c, s, patch)
     if c.ended: return ""
     if why.len > 0:
       var names: seq[string] = @[]
@@ -484,8 +446,7 @@ proc handle(c: var Child; s: var Session): string =
       if names.len == 0:
         for t in patch.types: names.add "type `" & t & "`"
       return "3\nrefused: no moment was found to change the layout of " & names.join(", ") & ": " & why & "\n"
-  let t3 = getMonoTime()
-  if patch.moves.len == 0 and patch.types.len == 0:
+  else:
     stopAll c
     if c.ended: return ""
   for (slot, name, known) in patch.imports:
@@ -496,32 +457,20 @@ proc handle(c: var Child; s: var Session): string =
   let replaced = replacedLibs(c, s)
   move s.state & ".new", s.state
   s.libs = libs
-  let asked = s.reloadState != 0
   s.reloadState = reloadState
   discard replacedLibs(c, s)                    # the new ones
   resumeAll c
   let t4 = getMonoTime()
-  if waits: paused = (t4 - called).inNanoseconds
-  else: paused += (t4 - t3).inNanoseconds
   result = "0\napplied in " & ms(t0, t4) & " (build " & ms(t0, t1) &
-           ", link " & ms(t1, t2) & ", program stopped " & ms(initDuration(nanoseconds = paused)) & ")\n"
+           ", link " & ms(t1, t2) & ", program stopped " & ms(called, t4) & ")\n"
   if r.changed.len == 0 and patch.classes.len == 0: result.add "no code changed\n"
   for n in r.changed: result.add "changed: " & n & "\n"
   for n in patch.classes: result.add "changed: the methods of class `" & n & "`\n"
   for n in r.waiting:
     result.add "NOT in effect yet: `" & n & "` is still executing its old code; the new version " &
                "runs when it is called again\n"
-  for n in r.ahead:
-    if n notin r.waiting:
-      result.add "NOT in effect yet: `" & n & "` is still executing its old code; the new version " &
-                 "runs when it comes to its loop, or is called again\n"
-  for n in r.soon:
-    if n notin r.waiting and n notin r.ahead:
-      result.add "soon in effect: `" & n & "` goes on in its new version with the next round of its loop\n"
   for (user, callee) in callsNew(s, r.stay):
     result.add "note: the old code of `" & user & "` can still call `" & callee & "`, and gets the new version of it\n"
-  if asked and not waits:
-    result.add "note: the program did not call `maybeHotCodeReload` within " & $(Patience div 1000) & " s\n"
   for n in patch.notes: result.add "note: " & n & "\n"
   for n in replaced:
     result.add "note: the file of the library `" & n & "` is another one now, and the program keeps " &
@@ -544,11 +493,11 @@ proc run(s: var Session; args: seq[string]) =
     else: sleep 2
   ended s, c.exitCode
 
-proc reload(s: Session; atCall: bool) =
+proc reload(s: Session) =
   if not fileExists(s.state) or not isAttended(s): die "not running: " & s.mainNif
   remove s.response
   # `run` acts as soon as the file is there, so it has to be complete by then.
-  onRaiseQuit writeFile(s.request & ".tmp", if atCall: "at-call" else: "")
+  onRaiseQuit writeFile(s.request & ".tmp", "")
   move s.request & ".tmp", s.request
   let start = getMonoTime()
   while not fileExists(s.response):
@@ -567,11 +516,9 @@ proc main() =
   var cmd, mainNif, build = ""
   var args: seq[string] = @[]
   var rest = false
-  var atCall = false
   for p in commandLineParams():
     if rest: args.add p
     elif p == "--": rest = true
-    elif p == "--at-call": atCall = true
     elif p.startsWith("--build:"): build = p.substr(len("--build:"))
     elif p.startsWith("-"): die "unknown option: " & p
     elif cmd.len == 0:
@@ -580,9 +527,9 @@ proc main() =
     elif mainNif.len == 0: mainNif = p
     else: die "unexpected argument: " & p
   if cmd == "probe" and args.len > 0: probe args[0], args[1 .. ^1]
-  if mainNif.len == 0 or cmd notin ["run", "reload"] or (atCall and cmd != "reload"):
-    quit "usage: nifexec run [--build:CMD] main.asm.nif [-- args] | nifexec reload [--at-call] main.asm.nif"
+  if mainNif.len == 0 or cmd notin ["run", "reload"]:
+    quit "usage: nifexec run [--build:CMD] main.asm.nif [-- args] | nifexec reload main.asm.nif"
   var s = session(onRaiseQuit absolutePath(mainNif), build)
-  if cmd == "run": run(s, args) else: reload(s, atCall)
+  if cmd == "run": run(s, args) else: reload s
 
 main()

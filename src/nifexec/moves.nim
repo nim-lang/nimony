@@ -29,11 +29,6 @@ type
     frame*: seq[FrameRow]
     next*: uint64             ## the version that callers of this one get; 0: this one
     generation*: int
-  Loop* = object
-    ## Who comes to the start of this one goes on with the one that is entered at `next`.
-    ## `enter`: where this one is entered.
-    enter*, start*, stop*, next*: uint64
-    generation*: int          ## of the version that `next` belongs to
   Move* = object
     ## A global whose type has another layout now.
     old*, new*: uint64
@@ -42,8 +37,6 @@ type
     name*: string
   Checker* = object
     code: seq[OldCode]                        ## by address
-    loops: Table[uint64, seq[Loop]]           ## start of an old proc -> its loops
-    enters: Table[uint64, uint64]             ## where one of them is entered -> its `next`
     names: Table[(int, string), uint64]       ## generation, proc -> start
     gone: Table[string, bool]                 ## the types and globals that change
     moves: seq[Move]
@@ -60,8 +53,7 @@ proc find(c: Checker; address: uint64): int =
     else: hi = mid
   if lo > 0 and address < c.code[lo-1].stop: lo - 1 else: -1
 
-proc initChecker*(code: seq[OldCode]; moves: seq[Move]; types: seq[string];
-                  loops: seq[Loop] = @[]): Checker =
+proc initChecker*(code: seq[OldCode]; moves: seq[Move]; types: seq[string]): Checker =
   result = Checker(code: code, moves: moves, low: high(uint64), high: 0)
   result.code.sort(proc (a, b: OldCode): int = cmp(a.start, b.start))
   for c in code:
@@ -73,11 +65,6 @@ proc initChecker*(code: seq[OldCode]; moves: seq[Move]; types: seq[string];
     result.low = min(result.low, m.old)
     result.high = max(result.high, m.old + uint64(m.size))
   for t in types: result.gone[t] = true
-  for l in loops:
-    let i = find(result, l.start)
-    if i >= 0:
-      result.loops.mgetOrPut(result.code[i].start, @[]).add l
-      result.enters[l.enter] = l.next
 
 proc shown*(c: OldCode): string =
   ## What to call it when talking to the user, whose source has no states.
@@ -111,15 +98,6 @@ proc sees(c: var Checker; i: int; at: int): tuple[user: int, what: string] =
           result = sees(c, k, -1)
           if result.what.len > 0: return
         break
-  # The next round of a loop is in the next version, which can be old by now, too.
-  for l in c.loops.getOrDefault(c.code[i].start):
-    if int(l.stop - c.code[i].start) < start: continue
-    var next = l.next
-    while c.enters.hasKey(next): next = c.enters.getOrDefault(next)
-    let k = find(c, next)
-    if k >= 0:
-      result = sees(c, k, int(next - c.code[k].start))
-      if result.what.len > 0: return
   result = (i, "")
 
 proc waiting(c: Checker; i: int; address: uint64): int =

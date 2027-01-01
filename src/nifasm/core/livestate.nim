@@ -55,14 +55,6 @@ const
   LiveTlsGrain* = 16
     ## macOS reaches a thread-local through a descriptor only dyld can set up. So
     ## the reserve comes with its descriptors, one per this many bytes.
-  LiveFrameGrain* = 256
-    ## Of the frame of a proc with a loop. What returned calls left in the part that is
-    ## only there for later versions would look like pointers that are in use, so it is
-    ## cleared before the loop. How large it is turns out at the end of the proc: there is
-    ## room for the longest code. That is before the loop and not behind the proc because
-    ## `liveuses` relies on the order of the text.
-  LiveClearA64* = 4 * (2 + LiveFrameGrain div 16 - 1)
-  LiveClearX64* = 12 * (LiveFrameGrain div 8 - 2)
   LiveVeneerSize* = 12
     ## AArch64: the entry is ONE nop too, which becomes a `b`. That does not reach
     ## far enough, so it goes to the room for `adrp; add; br` every proc has right
@@ -88,12 +80,6 @@ type
   FrameRow* = object
     at*: int                  ## from this byte of the proc on …
     cfaOff*: int              ## … its return address is at SP + this - 8; 0: not known
-  LiveLoop* = object
-    ## A loop of a proc. A thread that comes to its first instruction can go on with
-    ## another version of the proc if both got there in the same way.
-    first*, size*: int        ## within the proc
-    room*: int                ## bytes before `first` where it is entered from outside
-    state*: string            ## digest of all code before the loop, and the frame
   LiveProc* = object
     vaddr*: uint64
     size*: int
@@ -101,7 +87,6 @@ type
     sig*: Cursor              ## its type, see `addType`
     uses*: LiveUses
     frame*: seq[FrameRow]     ## see `image/framewalk`
-    loops*: seq[LiveLoop]
   LiveMove* = object
     ## A global of the running program whose type got new fields.
     name*: string
@@ -804,7 +789,6 @@ type
     names: Table[SymId, tuple[own: bool, h: Hash]]
     tags: Table[int, Hash]
     own: Table[SymId, int]      ## the own names of the proc at hand
-    loops*: seq[string]         ## its loops in the order of the text: what is before them
 
 proc mix(d: var Digester; n: Cursor; h: var Hash) =
   h = h !& hash(ord(n.kind))
@@ -812,7 +796,6 @@ proc mix(d: var Digester; n: Cursor; h: var Hash) =
   of TagLit:
     let t = int(n.cursorTagId)
     if not d.tags.hasKey(t): d.tags[t] = hash(n.tags.tagName(n.cursorTagId))
-    if n.tags.tagName(n.cursorTagId) == "loop": d.loops.add $(!$h)
     h = h !& d.tags.getOrDefault(t)
     var k = n
     k.into:
@@ -848,7 +831,6 @@ proc bodyDigest*(d: var Digester; decl: Cursor): string =
   ## replaced by the order they first appear in. So is the name of the proc itself,
   ## see `matchProcs`. For instantiations (three dots) see `liveName`.
   d.own.clear
-  d.loops.setLen 0
   var h: Hash = 0
   mix d, decl, h
   result = $(!$h)
@@ -903,7 +885,7 @@ proc writeNif*(b: var TokenBuf; path: string) {.canRaise.} =
   # closed. The runner would trust the file, and end together with the program.
   if getFileSize(path) != int64(text.len): quit "nifasm: cannot write all of " & path
 
-const LiveVersion = 8
+const LiveVersion = 9
 
 proc addTree(b: var TokenBuf; typ: Cursor) =
   if cursorIsNil(typ): b.addDotToken
@@ -937,12 +919,6 @@ proc save*(s: LiveState; path: string) {.canRaise.} =
         b.addTree v.sig
         b.addUses v.uses
         b.addFrame v.frame
-        for l in v.loops:
-          b.node "loop":
-            b.addIntLit l.first
-            b.addIntLit l.size
-            b.addIntLit l.room
-            b.addText l.state
     for k in s.casts.keys:
       entry "cast", k: discard
     for k, v in s.classes:
@@ -1016,15 +992,6 @@ proc load*(path: string): LiveState =
       skip c
       p.uses = takeUses(c)
       p.frame = takeFrame(c)
-      while c.hasMore:
-        if not isNode(c, "loop"): malformed()
-        var f = sub(c)
-        var l = LiveLoop(first: takeInt(f))
-        l.size = takeInt(f)
-        l.room = takeInt(f)
-        l.state = takeText(f)
-        p.loops.add l
-        skip c
       result.procs[name] = p
     of "cast": result.casts[takeText(c)] = true
     of "class":

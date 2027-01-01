@@ -30,16 +30,17 @@ proc check(cond: bool; msg: string) =
 proc bin(tool: string): string = quoteShell(getAppDir() / tool)
 
 proc program(step: string; decls = ""; types = ""; main = "step()";
-             pragma = " {.noinline.}"): string =
-  ## `step` is the body of a proc called forever; `n` is the global counter.
-  "import std / [syncio, os]\n" & types & "\nvar n = 0\n" & decls & "\n" &
+             pragma = " {.noinline.}"; call = "maybeHotCodeReload()"): string =
+  ## `step` is the body of a proc called forever; `n` is the global counter. A reload takes
+  ## place at `call`.
+  "import std / [syncio, os, livereload]\n" & types & "\nvar n = 0\n" & decls & "\n" &
   "proc step()" & pragma & " =\n  {.cast(assumeSync).}:\n    n += 1\n" &
   step.indent(4) & "\n    flushFile stdout\n" &
-  "proc main() =\n  while true:\n" & main.indent(4) & "\n    sleep 5\nmain()\n"
+  "proc main() =\n  while true:\n" & main.indent(4) & "\n    sleep 5\n" & call.indent(4) & "\nmain()\n"
 
 proc threaded(src, worker: string; more = ""): string =
   ## The program with a thread that runs `worker`.
-  src.replace("import std / [syncio, os]", "import std / [syncio, os, rawthreads" & more & "]").
+  src.replace("import std / [syncio, os, livereload]", "import std / [syncio, os, livereload, rawthreads" & more & "]").
     replace("proc main() =", "proc worker(p: pointer) {.nimcall.} =\n  {.cast(assumeSync).}:\n" & worker.indent(4) &
             "\nvar w {.noinit.}: RawThread\ntry: create w, worker, nil\nexcept: quit 8\nproc main() =")
 
@@ -201,7 +202,7 @@ var w {.noinit.}: RawThread
 try: create w, worker, nil
 except: quit 8
 """, "type State = object\n" & fields.indent(2) & "\n").
-      replace("import std / [syncio, os]", "import std / [syncio, os, rawthreads]").
+      replace("import std / [syncio, os, livereload]", "import std / [syncio, os, livereload, rawthreads]").
       replace("state.b == state.a", "state.a - state.b in 0..1")
   var fields = "a: int\nb: int"
   let x = start("layoutthreads", src("v0", fields))
@@ -281,7 +282,7 @@ proc tStillInside() =
   # a loop without a call: only the place it executes tells about it
   const spin = "proc spin() {.noinline.} =\n  {.cast(assumeSync).}:\n    while true: go += 1\n"
   let y = start("spin", src("v1", one, spin, "spin()"))
-  y.expect(src("v2", one, spin.replace("+= 1", "+= 2"), "spin()"), 0, "v2 3 ", "soon in effect: `spin.0.")
+  y.expect(src("v2", one, spin.replace("+= 1", "+= 2"), "spin()"), 0, "v2 3 ", "NOT in effect yet: `spin.0.")
   y.stop
   # an address in a local, for a global of one byte
   proc flag(v, fields: string): string =
@@ -292,49 +293,6 @@ proc tStillInside() =
   let z = start("flag", flag("v1", "on: bool"))
   z.expect(flag("v2", "more: int\non: bool"), 3, "v1 true ", "holds a pointer to `state.0.")
   z.stop
-
-proc tLoops() =
-  # The loop that never returns is itself replaced, and its variables live on.
-  proc src(v: string; before = ""; body = ""; keep = "names.add v"; total = "total: int = 0"; add = "1"): string =
-    "import std / [syncio, os]\nvar n = 0\nproc main() =\n  {.cast(assumeSync).}:\n    var " & total &
-      "\n    var names: seq[string] = @[]\n    let v = \"x\"\n" & before.indent(4) &
-      "\n    while true:\n      n += 1\n      total += " & add & "\n      if names.len < 3: " & keep & "\n" & body.indent(6) &
-      "\n      echo \"" & v & " \", total > 1000000, \" \", names.len, \" \", n\n      flushFile stdout\n      sleep 5\nmain()\n"
-  let x = start("loops", src("v1"), "--opt:none")
-  while x.nextLine[0..<10] != "v1 false 3": discard
-  # `total` keeps its value, and so does what `names` owns
-  x.expect(src("v2", add = "1000000"), 0, "v2 true 3 ", "soon in effect: `main.0.")
-  # another variable in the loop
-  x.expect(src("v3", body = "var s = \"text\" & $n\nif s.len == 0: quit 6"),
-           0, "v3 true 3 ", "soon in effect")
-  # the same code once more: the next version has to be found from there, too
-  x.expect(src("v3", body = "var s = \"text\" & $n\nif s.len == 0: quit 6"), 0, "v3 true 3 ", "no code changed")
-  x.expect(src("v4"), 0, "v4 true 3 ", "soon in effect")
-  # what the running loop does not have, or has in another form
-  const waits = "NOT in effect yet: `main.0."
-  x.expect(src("v5", before = "var fresh = 5", body = "if fresh != 5: quit 6"), 0, "v4 true 3 ", waits)
-  x.stop
-
-proc tLoopThenMove() =
-  # While the program waits in the loop of the first version the second one comes, which
-  # the next round runs, and then a third one that it does not get to: the loop of the
-  # second one is still ahead, and what that uses cannot move.
-  let gate = getCurrentDir() / "nimcache" / "live" / "loopthenmove" / "gate"
-  proc src(v, fields, body: string; before = "discard"): string =
-    "import std / [syncio, os]\ntype State = object\n" & fields.indent(2) & "\nvar n = 0\nvar state = State(a: 3)\n" &
-      "proc pause() {.noinline.} =\n  {.cast(assumeSync).}:\n    if n > 2:\n      while not fileExists(" & escape(gate) & "): sleep 5\n" &
-      "proc show() {.noinline.} =\n  {.cast(assumeSync).}:\n    n += 1\n    echo \"" & v & " \", state.a - n, \" \", n\n    flushFile stdout\n    sleep 5\n" &
-      "proc main() =\n  {.cast(assumeSync).}:\n" & before.indent(4) & "\n    while true:\n      pause()\n      if n < 0: quit 5\n" & body.indent(6) & "\n      show()\nmain()\n"
-  let x = start("loopthenmove", src("v1", "a: int", "discard"), "--opt:none")
-  while x.output.len < 3: sleep 5
-  let (c2, a2) = x.reload(src("v2", "a: int", "state.a += 1"))
-  check c2 == 0 and "soon in effect: `main.0." in a2, a2
-  let (c3, a3) = x.reload(src("v3", "b: int\na: int", "state.a += 1", "var more = n\nif more < 0: quit 5"))
-  writeFile gate, ""
-  check c3 == 3 and "`main.0." in a3 and "goes on to use `state.0." in a3, "exit code " & $c3 & "\n" & a3
-  let got = x.nextLine
-  check got.startsWith("v2 -1 "), "expected: v2 -1\ngot: " & got
-  x.stop
 
 proc tClosureBack() =
   # A pointer to a proc that goes out of use and comes back leads to the new version.
@@ -354,17 +312,17 @@ proc tClosureBack() =
   x.stop
 
 proc tSignature() =
-  # `main` never returns, but the next round of its loop calls `step` the new way.
+  # `main` never returns, so it goes on to call the old `step`.
   let x = start("signature", program("""echo "v1 ", n"""))
   x.expect(program("""echo "v2 ", k, " ", n""", main = "step(41)").replace("proc step()", "proc step(k: int)"),
-           0, "v2 41 ", "proc `step.0.", "changed its signature", "soon in effect: `main.0.")
+           0, "v1 ", "proc `step.0.", "changed its signature", "NOT in effect yet: `main.0.")
   x.stop
 
 proc tOutOfUse() =
   # When the `step` that an older `main` called is back in the source, it is the new one
   # that has to run.
   let x = start("outofuse", program("""echo "v1 ", n"""))
-  x.expect(program("""echo "v2 ", n""").replace("step()", "other()"), 0, "v2 ", "soon in effect: `main.0.")
+  x.expect(program("""echo "v2 ", n""").replace("step()", "other()"), 0, "v1 ", "NOT in effect yet: `main.0.")
   x.expect(program("""echo "v3 ", n"""), 0, "v3 ")
   x.stop
 
@@ -395,7 +353,7 @@ proc worker(p: pointer) {.nimcall.} =
 var w {.noinit.}: RawThread
 try: create w, worker, nil
 except: quit 8
-""").replace("import std / [syncio, os]", "import std / [syncio, os, rawthreads]")
+""").replace("import std / [syncio, os, livereload]", "import std / [syncio, os, livereload, rawthreads]")
   let x = start("threads", src("v0"))
   for i in 1 .. 25:
     let v = "v" & $i
@@ -431,7 +389,7 @@ proc longer(p: pointer) {.nimcall.} =
 var b {.noinit.}: RawThread
 try: create b, beat, nil
 except: quit 8
-""").replace("import std / [syncio, os]", "import std / [syncio, os, rawthreads]")
+""").replace("import std / [syncio, os, livereload]", "import std / [syncio, os, livereload, rawthreads]")
   let x = start("newborn", src("v0"))
   for i in 1 .. 25:
     let v = "v" & $i
@@ -452,7 +410,7 @@ proc worker(p: pointer) {.nimcall.} =
 var w {.noinit.}: RawThread
 try: create w, worker, nil
 except: quit 8
-""").replace("import std / [syncio, os]", "import std / [syncio, os, rawthreads]")
+""").replace("import std / [syncio, os, livereload]", "import std / [syncio, os, livereload, rawthreads]")
   const one = "var a {.threadvar.}: int\n"
   const two = "var b {.threadvar.}: int\nvar a {.threadvar.}: int\n"
   let x = start("threadlocals", src("v1", "", "", "0"))      # it has none at first
@@ -550,28 +508,42 @@ proc frame(s: var State) {.noinline.} =
   s.a = a
 proc turn() {.noinline.} =
   {.cast(assumeSync).}: frame state
-""", "type State = object\n" & fields.indent(2) & "\n", "turn()\n" & call).
-      replace("import std / [syncio, os]", "import std / [syncio, os, livereload]").
-      replace("\n    sleep 5\nmain()", "\nmain()")
+proc use(s: var State) {.noinline.} =
+  let a = s.a
+  sleep 5
+  s.a = a
+proc other() {.noinline.} =
+  {.cast(assumeSync).}: use state
+""", "type State = object\n" & fields.indent(2) & "\n", "turn()", call = call).
+      replace("\n    sleep 5\n    ", "\n    ")
   let x = start("atcall", src("v1", "a: int"))
-  for (v, fields, flags) in [("v2", "a: int", "--at-call"), ("v3", "b: int\na: int", "")]:
-    let (c, a) = x.reload(src(v, fields), flags)
-    check c == 0 and "did not call" notin a, a
-    let got = x.nextLine
-    check got.startsWith(v & " 3 "), "expected: " & v & " 3\ngot: " & got
+  x.expect(src("v2", "b: int\na: int"), 0, "v2 3 ", "applied")
   # refused: the program goes on
-  x.expect(src("v4", "b: int\na: float"), 3, "v3 3 ", "refused: ")
-  x.expect(src("v5", "b: int\na: int"), 0, "v5 3 ", "applied")
+  x.expect(src("v3", "b: int\na: float"), 3, "v2 3 ", "refused: ")
+  x.expect(src("v4", "b: int\na: int"), 0, "v4 3 ", "applied")
   x.stop
-  # a program that does not come there
+  # two threads use it, and both call
+  proc threads(v, fields: string): string =
+    threaded(src(v, fields), "while true:\n  other()\n  maybeHotCodeReload()")
+  let t = start("threadscall", threads("v1", "a: int"))
+  t.expect(threads("v2", "b: int\na: int"), 0, "v2 3 ", "applied")
+  t.stop
+  # a program that does not come there, and one that cannot
   const never = "if n < 0: maybeHotCodeReload()"
-  let z = start("nocall", src("v1", "a: int", never))
-  let (code, answer) = z.reload(src("v2", "a: int", never), "--at-call")
-  check code == 3 and "it did not call `maybeHotCodeReload`" in answer, answer
-  check z.nextLine.startsWith("v1 3 "), answer
-  z.expect(src("v2", "a: int", never), 0, "v2 3 ", "applied",
-           "note: the program did not call `maybeHotCodeReload` within 2 s")
+  let y = start("nocall", src("v1", "a: int", never))
+  y.expect(src("v2", "a: int", never), 3, "v1 3 ", "the program did not call `maybeHotCodeReload` within 2 s")
+  y.stop
+  let z = start("noimport", src("v1", "a: int", "discard").replace(", livereload", ""))
+  z.expect(src("v2", "a: int"), 3, "v1 3 ", "does not import `std/livereload`")
   z.stop
+
+proc tCallGone() =
+  # The source has no call any more, but the loop that runs still does.
+  let x = start("callgone", program("""echo "v1 ", n"""))
+  x.expect(program("""echo "v2 ", n""", call = "discard").replace(", livereload", ""), 0, "v2 ",
+           "NOT in effect yet: `main.0.")
+  x.expect(program("""echo "v3 ", n"""), 0, "v3 ", "applied")
+  x.stop
 
 proc tPending() =
   # `hotCodeReloadPending` is true once for every new version, and what follows the
@@ -581,8 +553,7 @@ proc tPending() =
             "var left = 0\nvar entered = \"-\"\nproc enter() {.noinline.} =\n  {.cast(assumeSync).}: entered = \"" &
             v & "\"\n",
             main = "step()\nif hotCodeReloadPending():\n  {.cast(assumeSync).}: left += 1\n" &
-                   "  maybeHotCodeReload()\n  enter()").
-      replace("import std / [syncio, os]", "import std / [syncio, os, livereload]")
+                   "  maybeHotCodeReload()\n  enter()", call = "discard")
   let x = start("pending", src("v1"))
   x.expect(src("v2"), 0, "v2 1 v2 ", "applied")
   x.expect(src("v3"), 0, "v3 2 v3 ", "applied")
@@ -607,8 +578,6 @@ tNoZero()
 tEnums()
 tOverrides()
 tStillInside()
-tLoops()
-tLoopThenMove()
 tClosureBack()
 tSignature()
 tOutOfUse()
@@ -618,6 +587,7 @@ tNewborn()
 tThreadLocals()
 tSuspended()
 tAtCall()
+tCallGone()
 tPending()
 tExit()
 when defined(linux):

@@ -1,6 +1,6 @@
 # A thread that waits in `maybeHotCodeReload` does not hold up a heap collection.
 include std/livereload
-import std / [rawthreads, threadpool, syncio, assertions]
+import std / [rawthreads, threadpool, syncio, assertions, os]
 
 proc worker(p: pointer) {.nimcall.} =
   heapParticipate()

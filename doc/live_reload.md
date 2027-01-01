@@ -8,6 +8,19 @@ globals and the heap stay as they are, the code is replaced.
     nifexec run --build:"nimony n --opt:none --noLinking prog.nim" nimcache/n/MOD/MOD.asm.nif
     nifexec reload nimcache/n/MOD/MOD.asm.nif      # from another terminal
 
+The program says where its code may change, such as a game at the end of a frame:
+
+    import std/livereload
+
+    proc main() =
+      while true:
+        frame()
+        maybeHotCodeReload()
+
+If there is a new version the call returns after the reload, else it does nothing. Nowhere else
+does a reload take place. So it is refused if the program does not call it within two seconds
+after the new version is ready, and for a program that does not import `std/livereload`.
+
 `reload` prints what happened and exits with 0 (applied), 3 (refused) or 1 (the
 build failed). In the last two cases the program runs on, unchanged. It works on
 Linux x86-64 and macOS arm64.
@@ -32,9 +45,10 @@ that runs under it, know what is missing and provide for it yourself:
   ran, as for payments, keys, access control, audit logs or measurements, keep such a record, or
   restart the program for a new version.
 - **Not all that can go wrong is noticed.** An address that the program hides, a value outside the new
-  bounds of a range and a `nil` in a local variable are not refused, see below.
+  bounds of a range and a `nil` that older code passes on are not refused, see below.
 - **There is no limit to how long the program is stopped.** The two seconds below are how long `nifexec`
-  looks for a moment to change a type. A single stop takes longer the more memory is in use.
+  looks for a moment to change a type, in which the thread that called `maybeHotCodeReload` waits. A
+  single stop takes longer the more memory is in use.
 - **The program depends on `nifexec`.** If `nifexec` fails while it writes to the program, or is
   terminated, the program ends with it. On Linux it is also the one tracer a process can have, so
   no debugger can be attached.
@@ -46,11 +60,12 @@ that runs under it, know what is missing and provide for it yourself:
 
 ## How it works
 
-The passes up to the `.asm.nif` files know nothing about this. `nifasm
+The passes up to the `.asm.nif` files know little about this: with `--noLinking` hexer
+notes of which types zero is no value. `nifasm
 --live-state` links an ordinary executable in which every proc starts with one
 nop, and records where everything is. For a reload `nifasm --live-patch`
 links the whole program again: at a new address, with the old globals in place.
-`nifexec` stops the program with all its threads, copies the new code in and turns the nop at the start
+When a thread calls `maybeHotCodeReload`, `nifexec` stops the program with all its threads, copies the new code in and turns the nop at the start
 of every old proc into a jump to the new version. Code pages are never writable
 for the program itself.
 
@@ -80,26 +95,11 @@ This is only possible while nobody looks at the old place. `nifasm` records for 
 proc after which instruction it no longer mentions which globals and types.
 `nifexec` stops the program and looks for addresses of the old place in the
 registers, the stacks, the globals and the heap, and for procs that are being
-executed and go on to use it. If there are any it lets the program run on and tries
+executed and go on to use it. If there are any it lets the other threads run on and tries
 again, for up to two seconds; then the reload is refused and says what was in the
-way. A `main` that keeps such a value in a local across its loop is always in the way.
-
-A program can also say where it is ready, such as a game at the end of a frame:
-
-    import std/livereload
-
-    proc main() =
-      while true:
-        frame()
-        maybeHotCodeReload()
-
-If there is a new version the call returns after the reload, else it does nothing. `nifexec`
-waits up to two seconds for the call; if it does not come the reload is done as if the program had none,
-and `reload` says so. With
-`nifexec reload --at-call` it is refused then instead, and so it is for a program that does not
-import `std/livereload`: the new version takes over at a call or not at all. What is described above still applies: the caller must not keep
-such a value across the call, and other threads are stopped wherever they are, unless they
-wait in a call of their own.
+way. The thread that called `maybeHotCodeReload` waits for that long, so its callers must not keep
+such a value across the call. Other threads are stopped wherever they are, unless they wait in a
+call of their own.
 
 To do something only when there is a new version, such as closing what the new code is to
 open again, ask first:
@@ -110,8 +110,7 @@ open again, ask first:
       open()
 
 `hotCodeReloadPending` is true while a new version waits for the program, and `open` is then
-the new one. Both can run although the reload is refused after the call, and neither runs if
-the program does not ask within the two seconds: the program has to stay right either way.
+the new one, unless the reload is refused after the call: the program has to stay right then, too.
 
 Every word is taken for an address, so a number that looks like one can cause a
 refusal without need. So can what a call that is over left on the stack, with one
@@ -142,9 +141,7 @@ from one that is not `nil`.
 A pointer that may be nil cannot become one that is not, wherever it is in a type, as it can be nil
 already: `nil Leaf` cannot become `Leaf`. The other way is possible, and `reload` says so, as code
 that is already running does not check for it. The bounds of a range are not compared like this,
-see below. Neither are local variables of a proc that is being executed, nor what a proc takes and
-returns: if a loop goes on in the new version with a local that is nil, or older code passes nil,
-the new code gets it.
+see below. Neither is what a proc takes and returns: if older code passes nil, the new code gets it.
 
 ## What a reload does not do
 
@@ -180,18 +177,13 @@ the new code gets it.
   was replaced under the same name is not loaded again; `reload` says so. Put the version in the name.
   On Linux all this takes a program that is built with `-d:useLibc`; the default one is
   static and cannot load a library.
-- A call in progress finishes in the code it was started in, unless it is in a loop or comes
-  to one: the next round of that, also the first one, can be in the new version, with the
-  local variables as they are. This
-  takes the same code before the loop and a frame of the same size, which has some room
-  for new variables in the loop. `reload` names the procs that are in such a loop as `soon in
-  effect`, and the other changed procs that go on with an old version as `NOT in effect yet`;
-  it says so when one of these can still come to such a loop.
-  So keep what comes before a loop that never returns small. `--noLinking` makes a proc with a
-  loop save all registers at its start, or a change in the loop that needs one more would
-  change the code before it. Files that an earlier build without it left in `nimcache` are not made
-  again, so do the first build with `-f` then. A proc that was inlined
+- A call in progress finishes in the code it was started in. That goes for a loop, too: a changed
+  `main` that never returns is not in effect before the program is restarted, so keep it small and
+  let it call procs that do the work. `reload` names the changed procs that are still being executed as
+  `NOT in effect yet`. A proc that was inlined
   changes together with the code it was inlined into; `--opt:none` prevents inlining.
+- Files that an earlier build without `--noLinking` left in `nimcache` lack some of what `nifasm` has to
+  know, and are not made again. Do the first build with `-f` then.
 - What a call in progress calls from its old code is the new version, if that has the same
   signature. The compiler has checked the old caller with the old callee and the new one with
   the new one, but nobody checks these two together. If the old caller relies on more than the
@@ -199,9 +191,9 @@ the new code gets it.
   when the new `limit` returns more, and a view can dangle when the new callee frees what it
   points into. `reload` has a note for each proc that code which is `NOT in effect yet` can still
   call directly and gets in a new version. There is none for what is called by way of another
-  proc or of a proc value, nor for the rest of the round of a loop that is `soon in effect`. To
+  proc or of a proc value. To
   have no such call in progress, call `maybeHotCodeReload` where none of the procs that change
-  together is being executed, in no thread, and use `--at-call`. Or give the new callee another name.
+  together is being executed, in no thread. Or give the new callee another name.
 - A call of a `.passive` proc that is suspended finishes in the version it was
   started in, with the frame of that version, so locals may come and go. That
   includes one that is queued in the thread pool or waits for the I/O ring. A type
