@@ -52,6 +52,7 @@ proc parsePtrType(kind: TypeKind; n: var Cursor; scope: sink Scope; ctx: var Gen
 proc parseParams*(n: var Cursor; scope: sink Scope; ctx: var GenContext): seq[Param]
 proc parseResult*(n: var Cursor; scope: sink Scope; ctx: var GenContext): seq[Param]
 proc parseExtprocSig*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
+proc parseSignature*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
 proc parseUnionBody*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
 proc resolveForeignSym(ctx: var GenContext; modname, fullName: string;
                         scope: sink Scope; n: Cursor): Symbol
@@ -313,17 +314,7 @@ proc resolveForeignSym(ctx: var GenContext; modname, fullName: string; scope: si
     inc c
     if c.kind != SymbolDef: return nil
     discard getSymDef(c)
-    var procTyp = Type(kind: ProcT, params: @[], results: @[], clobbers: {})
-    block:
-      let sig = takeSig(c)
-      if sig.hasParams:
-        var p = sig.params; procTyp.params = parseParams(p, scope, ctx)
-      if sig.hasResult:
-        var r = sig.res; procTyp.results = parseResult(r, scope, ctx)
-      if sig.hasClobber:
-        var cl = sig.clobber
-        procTyp.clobbers = parseClobbers(cl, procTyp.clobbersA64, procTyp.clobbersM, procTyp.clobbersAvr, procTyp.clobbersRv)
-        procTyp.hasClobberDecl = true
+    let procTyp = parseSignature(c, scope, ctx)
     result = Symbol(name: ctx.symIdOf(fullName), kind: skProc, typ: procTyp, offset: -1,
                     isForeign: true, moduleName: modname)
     ctx.rootScope.define(result)
@@ -405,17 +396,7 @@ proc resolveForeignSym(ctx: var GenContext; modname, fullName: string; scope: si
     inc c
     if c.kind != SymbolDef: return nil
     discard getSymDef(c)
-    var procTyp = Type(kind: ProcT, params: @[], results: @[], clobbers: {})
-    block:
-      let sig = takeSig(c)
-      if sig.hasParams:
-        var p = sig.params; procTyp.params = parseParams(p, scope, ctx)
-      if sig.hasResult:
-        var r = sig.res; procTyp.results = parseResult(r, scope, ctx)
-      if sig.hasClobber:
-        var cl = sig.clobber
-        procTyp.clobbers = parseClobbers(cl, procTyp.clobbersA64, procTyp.clobbersM, procTyp.clobbersAvr, procTyp.clobbersRv)
-        procTyp.hasClobberDecl = true
+    let procTyp = parseSignature(c, scope, ctx)
     let sysNr = if c.kind == IntLit: int(getInt(c)) else: 0
     result = Symbol(name: ctx.symIdOf(fullName), kind: skSysProc, typ: procTyp, offset: sysNr,
                     isForeign: true, moduleName: modname)
@@ -550,19 +531,6 @@ proc parseType*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
       let len = getInt(n)
       inc n
       result = Type(kind: ArrayT, elem: elem, len: len)
-    of ProcTagId:
-      # (proc (params ...) (result ...) (clobber ...))
-      var procTyp = Type(kind: ProcT, params: @[], results: @[], clobbers: {})
-      let sig = takeSig(n)
-      if sig.hasParams:
-        var p = sig.params; procTyp.params = parseParams(p, scope, ctx)
-      if sig.hasResult:
-        var r = sig.res; procTyp.results = parseResult(r, scope, ctx)
-      if sig.hasClobber:
-        var cl = sig.clobber
-        procTyp.clobbers = parseClobbers(cl, procTyp.clobbersA64, procTyp.clobbersM, procTyp.clobbersAvr, procTyp.clobbersRv)
-        procTyp.hasClobberDecl = true
-      result = procTyp
     of CTagId:
       # Leng character type `(c N)` — an N-bit UNSIGNED integer for the machine.
       # Unsigned is not cosmetic: `intMemAccess`/`memWidthOpc` derive the extension
@@ -586,36 +554,12 @@ proc parseType*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
       # `(enum BaseType EnumFieldDecl*)` — collapses to its base integer type
       # for codegen; the `efld` children are consumed by the trailing skip.
       result = parseType(n, scope, ctx)
-    of ProctypeTagId:
+    of ProcTagId, ProctypeTagId:
       # `(proctype (params …) (result …)? (clobber …)?)` — a function pointer
       # (8 bytes; see `asmSizeOf`). arkham emits the full ABI signature (not an
       # opaque pointer) so an indirect `(prepare <fnptr> … (call))` resolves its
       # args/result against this, exactly like a direct call to a proc.
-      var ptParams: seq[Param] = @[]
-      var ptResults: seq[Param] = @[]
-      var ptClobbers: set[x86.Register] = {}
-      var ptClobbersA64: set[arm64.Register] = {}
-      var ptClobbersRv: set[rv32.Register] = {}
-      var ptClobbersM: set[thumb2.Register] = {}
-      var ptClobbersAvr: set[avr.Register] = {}
-      var ptHasClobberDecl = false
-      let sig = takeSig(n)
-      if sig.hasParams:
-        var p = sig.params; ptParams = parseParams(p, scope, ctx)
-      if sig.hasResult:
-        var r = sig.res; ptResults = parseResult(r, scope, ctx)
-      if sig.hasClobber:
-        var cl = sig.clobber
-        ptClobbers = parseClobbers(cl, ptClobbersA64, ptClobbersM, ptClobbersAvr, ptClobbersRv)
-        ptHasClobberDecl = true
-      # All four sets are carried, `clobbersM` included: `hasClobberDecl` is what
-      # a caller reads to mean "trust the declared list", so dropping one arch's
-      # half here would turn a declared list into an empty one and tell that
-      # caller the callee destroys nothing.
-      result = Type(kind: ProcT, params: ptParams, results: ptResults, clobbers: ptClobbers,
-                    clobbersA64: ptClobbersA64, clobbersM: ptClobbersM,
-                    clobbersAvr: ptClobbersAvr, clobbersRv: ptClobbersRv,
-                    hasClobberDecl: ptHasClobberDecl)
+      result = parseSignature(n, scope, ctx)
     else:
       error("Unknown type tag: " & $t, n)
     # Jump to the precomputed node end: this consumes any Leng type qualifiers we
@@ -765,14 +709,26 @@ proc parseExtprocSig*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Ty
   ## arguments spill. arkham declares one for every import on Windows (`emitWinExtproc`)
   ## and on Darwin (the fixed parameters of a `{.varargs.}` one; the variadic tail is laid
   ## out raw by the call site). A bare extern is still accepted for hand-written input.
-  let sig = takeSig(n)
-  if not (sig.hasParams or sig.hasResult or sig.hasClobber): return nil
+  var probe = n
+  let sig = takeSig(probe)
+  if not (sig.hasParams or sig.hasResult or sig.hasClobber):
+    n = probe
+    return nil
+  result = parseSignature(n, scope, ctx)
+
+proc parseSignature*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
+  ## The `(params …)? (result …)? (clobber …)?` at `n` as a `ProcT`, advancing
+  ## `n` past them.
   result = Type(kind: ProcT, params: @[], results: @[], clobbers: {})
+  let sig = takeSig(n)
   if sig.hasParams:
     var p = sig.params; result.params = parseParams(p, scope, ctx)
   if sig.hasResult:
     var r = sig.res; result.results = parseResult(r, scope, ctx)
   if sig.hasClobber:
     var cl = sig.clobber
+    # All four sets are carried: `hasClobberDecl` is what a caller reads to mean
+    # "trust the declared list", so dropping one arch's half would turn a declared
+    # list into an empty one and tell that caller the callee destroys nothing.
     result.clobbers = parseClobbers(cl, result.clobbersA64, result.clobbersM, result.clobbersAvr, result.clobbersRv)
     result.hasClobberDecl = true

@@ -27,17 +27,7 @@ proc pass1Proc(n: var Cursor; scope: Scope; ctx: var GenContext; moduleName: str
   let name = symName(n)  # Full qualified name
   inc n
 
-  var procTyp = Type(kind: ProcT, params: @[], results: @[], clobbers: {})
-
-  let sig = takeSig(n)
-  if sig.hasParams:
-    var p = sig.params; procTyp.params = parseParams(p, scope, ctx)
-  if sig.hasResult:
-    var r = sig.res; procTyp.results = parseResult(r, scope, ctx)
-  if sig.hasClobber:
-    var cl = sig.clobber
-    procTyp.clobbers = parseClobbers(cl, procTyp.clobbersA64, procTyp.clobbersM, procTyp.clobbersAvr, procTyp.clobbersRv)
-    procTyp.hasClobberDecl = true
+  let procTyp = parseSignature(n, scope, ctx)
 
   let sym = Symbol(name: ctx.symIdOf(name), kind: skProc, typ: procTyp, offset: -1,
                    moduleName: moduleName, declStart: declStart)
@@ -55,16 +45,7 @@ proc pass1Syproc(n: var Cursor; scope: Scope; ctx: var GenContext; moduleName: s
   let name = symName(n)
   inc n
 
-  var procTyp = Type(kind: ProcT, params: @[], results: @[], clobbers: {})
-  let sig = takeSig(n)
-  if sig.hasParams:
-    var p = sig.params; procTyp.params = parseParams(p, scope, ctx)
-  if sig.hasResult:
-    var r = sig.res; procTyp.results = parseResult(r, scope, ctx)
-  if sig.hasClobber:
-    var cl = sig.clobber
-    procTyp.clobbers = parseClobbers(cl, procTyp.clobbersA64, procTyp.clobbersM, procTyp.clobbersAvr, procTyp.clobbersRv)
-    procTyp.hasClobberDecl = true
+  let procTyp = parseSignature(n, scope, ctx)
 
   if n.kind != IntLit: error("Expected syscall number in syproc", n)
   let sysNr = int(getInt(n))
