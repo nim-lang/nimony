@@ -123,10 +123,7 @@ when defined(nimNativeBackend):
       p[] = v
       result = 0'u32
 
-  func casLoop[T](p: ptr T; expected: var T; desired: T): bool {.noinline.} =
-    ## `noinline`: the locked/exclusive sequences claim registers their own
-    ## operands must not live in; keeping them in this frame keeps that
-    ## pressure out of hot callers (the allocator's spinlocks).
+  func casLoop[T](p: ptr T; expected: var T; desired: T): bool =
     ## CAS until success; `expected` is published with the actual value on
     ## every failure (the caller's retry protocol).
     # Materialised on the LL/SC paths below: a literal `nil` desired would
@@ -190,17 +187,32 @@ when defined(nimNativeBackend):
     else:
       {.cast(noSideEffect).}:
         p[] = val
-  func atomicExchangeN*[T](p: ptr T, val: T, mem: AtomMemModel): T {.sync.} =
+  template exchangeImpl(p, val, mem): untyped =
     discard mem
     var expected = loadAcq(p)
     while true:
       if casLoop(p, expected, val):
         return expected
-  func atomicCompareExchangeN*[T](p: ptr T, expected: ptr T, desired: T,
-      weak: bool, succ, fail: AtomMemModel): bool {.sync.} =
-    discard (weak, succ, fail)
-    {.cast(noSideEffect).}:
-      result = casLoop(p, expected[], desired)
+  # `noinline` on x86-64 only: the locked sequences claim RAX/R11 across
+  # their operand picks, and keeping that pressure inside this frame is
+  # what hot callers (the allocator's spinlocks) need; LL/SC targets
+  # inline the loop like the old emitter sequences did.
+  when defined(amd64):
+    func atomicExchangeN*[T](p: ptr T, val: T, mem: AtomMemModel): T {.sync, noinline.} =
+      exchangeImpl(p, val, mem)
+    func atomicCompareExchangeN*[T](p: ptr T, expected: ptr T, desired: T,
+        weak: bool, succ, fail: AtomMemModel): bool {.sync, noinline.} =
+      discard (weak, succ, fail)
+      {.cast(noSideEffect).}:
+        result = casLoop(p, expected[], desired)
+  else:
+    func atomicExchangeN*[T](p: ptr T, val: T, mem: AtomMemModel): T {.sync.} =
+      exchangeImpl(p, val, mem)
+    func atomicCompareExchangeN*[T](p: ptr T, expected: ptr T, desired: T,
+        weak: bool, succ, fail: AtomMemModel): bool {.sync.} =
+      discard (weak, succ, fail)
+      {.cast(noSideEffect).}:
+        result = casLoop(p, expected[], desired)
   func atomicAddFetch*[T](p: ptr T, val: T, mem: AtomMemModel): T {.sync.} =
     discard mem
     when defined(amd64):
