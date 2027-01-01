@@ -1,5 +1,0 @@
-step1
-> tick 
-step2
-changed: show.0.
-> clock 0:

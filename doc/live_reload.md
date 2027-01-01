@@ -67,8 +67,17 @@ A type keeps its layout as long as the program runs. If the fields of an object 
 have other types or are in another order, the reload is refused and says what is different.
 The same goes for a global or a thread-local variable that gets another type, and for a type
 that is out of use, as the program can still have values of it. To go on, give the new version
-of the type another name, and convert the values in the code that is reloaded, see
-`examples/live/14-moving`.
+of the type another name, and convert the values in the code that is reloaded:
+
+    type Purse = object      # new, beside the old `Account`
+      cents: int
+    var purses: seq[Purse] = @[]
+
+    proc step() =            # called in every round
+      for a in accounts: purses.add Purse(cents: a.euros * 100)
+      accounts.setLen 0
+
+The next reload can remove `Account` and `accounts`.
 
 ## What a reload does not do
 
@@ -107,7 +116,7 @@ of the type another name, and convert the values in the code that is reloaded, s
   again, so do the first build with `-f` then. A loop that does
   nothing but call a proc for each round gets every change of that proc.
   To keep an old version on purpose, leave it in the source and give the new one another name.
-  Both can be changed from then on, see `examples/live/03-voices`. A proc that was inlined
+  Both can be changed from then on. A proc that was inlined
   changes together with the code it was inlined into; `--opt:none` prevents inlining.
 - A call of a `.passive` proc that is suspended finishes in the version it was
   started in, with the frame of that version, so locals may come and go. That

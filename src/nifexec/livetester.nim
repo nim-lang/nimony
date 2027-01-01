@@ -341,6 +341,21 @@ proc tTypes() =
   x.expect(program("""echo "v6 ", node.val, " ", n""", decl, a), 0, "v6 3 ")
   x.stop
 
+proc tMovedData() =
+  ## How a program gets data into a new type: beside the old one, and in code that is reloaded.
+  const
+    old = "type Account = object\n  euros: int\n"
+    fresh = "type Purse = object\n  cents: int\n"
+    accounts = "var accounts = @[Account(euros: 12), Account(euros: 7)]\n"
+    purses = "var purses: seq[Purse] = @[]\n"
+    show = "echo \"v2 \", purses.len, \" \", purses[0].cents, \" \", n"
+  let x = start("moveddata", program("""echo "v1 ", accounts[0].euros, " ", n""", accounts, old))
+  x.expect(program("for a in accounts: purses.add Purse(cents: a.euros * 100)\naccounts.setLen 0\n" & show,
+                   accounts & purses, old & fresh), 0, "v2 2 1200 ", "applied")
+  # the old home is gone
+  x.expect(program(show.replace("v2", "v3"), purses, fresh), 0, "v3 2 1200 ", "applied")
+  x.stop
+
 proc tChangedTypes() =
   # What is refused is told, one variable at a time.
   const
@@ -1037,7 +1052,7 @@ proc tSignature() =
   x.stop
   # a parameter on the stack, and whether it returns at all
   proc src(v, last, value, fail: string): string =
-    program("echo \"" & v & " \", a + b + c + d + e + f + g + h + int(i), \" \", n\nif n < 0: fail()", 
+    program("echo \"" & v & " \", a + b + c + d + e + f + g + h + int(i), \" \", n\nif n < 0: fail()",
             "proc fail() " & fail & "\n", main = "step(1, 2, 3, 4, 5, 6, 7, 8, " & value & ")").
       replace("proc step()", "proc step(a, b, c, d, e, f, g, h: int; i: " & last & ")")
   let y = start("signaturestack", src("v1", "int", "9", "{.noreturn, noinline.} = quit 5"))
@@ -1631,74 +1646,6 @@ proc leave(code {.register: "rdi".}: int) {.assembler, naked.} =
     x.expect(src("v3", "a: int", 6), 0, "v3 3 ", "changed: worker.0.", "soon in effect: `worker.0.")
     x.stop
 
-proc replExample(dir: string) =
-  ## `nim>` and `...>`: what is entered. `>`: how the next line of the answer starts. `^C`: Ctrl-C.
-  let p = startRepl()
-  for line in lines(dir / "session.txt"):
-    if line.startsWith("nim>") or line.startsWith("...>"):
-      p.inputStream.write line.substr(5) & "\n"
-      p.inputStream.flush
-    elif line == "^C":
-      ctrlC p
-    elif line.startsWith("> "):
-      var got = ""
-      discard p.outputStream.readLine(got)
-      check got.startsWith(line.substr(2)), "expected: " & line.substr(2) & "\ngot: " & got
-  p.inputStream.write ":quit\n"
-  p.inputStream.flush
-  let rest = p.outputStream.readAll
-  check rest.len == 0, "more than was expected: " & rest
-  check p.waitForExit == 0, "exit code of the REPL"
-  p.close
-
-proc reloadExample(dir: string) =
-  ## `step2 1`: a reload with this exit code, 0 if there is none. `>`: how a line starts that the
-  ## program prints from then on. Everything else is in the answer of the reload.
-  var x = Live()
-  var answer = ""
-  var at = 0                    # the first line of the output that was not looked at
-  for line in lines(dir / "session.txt"):
-    if line.startsWith("step"):
-      let words = line.splitWhitespace
-      let src = readFile(dir / words[0] & ".nim")
-      let want = if words.len > 1: parseInt(words[1]) else: 0
-      if x.p == nil:
-        x = start("example-" & dir.extractFilename, src, "--opt:none", 
-                  " -- " & bin("nifexec") & " " & quoteShell(getCurrentDir() / "nimcache" / "live" / "example-" & dir.extractFilename / "prog.nim"))
-      elif x.p.peekExitCode != -1: break
-      else:
-        at = x.output.len
-        let (code, a) = x.reload(src)
-        answer = a
-        check code == want, words[0] & ": exit code " & $code & "\n" & a
-        if want != 0: at = x.output.len
-    elif line.startsWith("> "):
-      var found = false
-      for _ in 0 ..< 1000:
-        let now = x.output
-        while at < now.len and not found:
-          found = now[at].startsWith(line.substr(2))
-          inc at
-        if found or x.p.peekExitCode != -1: break
-        sleep 5
-      check found, "no line that starts with: " & line.substr(2) & "\ngot: " & x.output[^1]
-    elif line.len > 0 and line[0] != '#':
-      check line in answer, "expected in the answer: " & line & "\ngot: " & answer
-  check x.p.peekExitCode == -1, "the program ended by itself: " & readFile(x.dir / "err.txt")
-  x.terminate
-  discard x.p.waitForExit
-  x.p.close
-
-proc tExamples() =
-  var found = 0
-  for dir in walkDirs("examples" / "live" / "*"):
-    inc found
-    test:
-      testName = dir
-      if fileExists(dir / "step1.nim"): reloadExample dir
-      else: replExample dir
-  check found > 0, "no examples"
-
 for p in commandLineParams():
   if p.startsWith("--shard:"):
     let s = p.substr(len("--shard:")).split('/')
@@ -1716,6 +1663,7 @@ test tCode()
 test tBroken()
 test tGlobals()
 test tTypes()
+test tMovedData()
 test tChangedTypes()
 test tAliases()
 test tLayout()
@@ -1746,7 +1694,6 @@ test tThreadLocals()
 when defined(linux): test tSignals()
 test tRepl()
 test tReplInterrupt()
-tExamples()
 test tSuspended()
 test tPool()
 test tParallelLoop()

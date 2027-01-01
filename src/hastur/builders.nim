@@ -187,8 +187,8 @@ proc buildNifasm*(showProgress = false) =
 
 proc buildNifexec*(showProgress = false) =
   ## `nifexec` — runs a native program and replaces its code while it runs — and
-  ## its test program. Linux x86-64 and macOS arm64 only, hence not part of
-  ## `build all`.
+  ## its test program. Linux and Windows x86-64 and macOS arm64 only, hence not
+  ## part of `build all`.
   buildTool("nifexec", "src/nifexec/nifexec.nim", showProgress)
   buildTool("livetester", "src/nifexec/livetester.nim", showProgress)
 
