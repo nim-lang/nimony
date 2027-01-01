@@ -5536,6 +5536,80 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
               "are only legal inside an `{.assembler.}` proc, where no " &
               "instruction may be inserted between one and its use",
               lengInfo(c)
+  if tgt.op in {XaddOp, CmpxchgOp}:
+    # The locked fragments: evaluated here, before the two-address route
+    # below (both rows have an inout operand, which that route would claim
+    # for a shape they do not have). Claims are sealed across the picks,
+    # exactly as the generic tail does for the atomic rows.
+    let fragClaims = atomicRegClaims(tgt.op) - g.plan.sealed
+    g.plan.seal fragClaims
+    var fragRes = Location(kind: Undef)
+    if not row.isVoidResult:
+      case dest.kind
+      of NeedsReg, RegOrImm: dest = g.takeInstrReg(dest.typ)
+      of Undef: dest = g.takeInstrReg(ScalarSlot)
+      else: discard
+      fragRes = dest
+    var fragOps: seq[Location] = @[]
+    for a in argCurs:
+      var d = g.takeInstrReg(g.exprSlot(a))
+      g.emitValue(a, d)
+      g.plan.planAtEmitTime(cursorToPosition(g.buf[], a), d)
+      fragOps.add d
+    g.plan.unseal fragClaims
+    if fragRes.kind == InReg and fragRes.isTemp and
+       not g.rb.isBoundTemp(fragRes.r):
+      g.bindTemp(fragRes.r, fragRes.typ)
+    if tgt.op == XaddOp:
+      # `lock xadd [p], r11`: r11 carries the addend in and the old value out.
+      let pointee = g.atomicPointee(argCurs[1])
+      let pReg = fragOps[1].r
+      for r in atomicRegClaims(tgt.op): g.releaseStaleName(r)
+      g.bindTemp(R11, slotOf(g.prog, pointee))
+      if fragOps[0].r != R11: g.movReg(R11, fragOps[0].r)
+      g.ab.tree LockX64:
+        g.ab.tree XaddX64:
+          g.emMemAt(pReg, pointee)
+          g.emReg R11
+      g.movReg(fragRes.r, R11)
+      g.unbindTemp(R11)
+      dest = fragRes
+    else:
+      # `lock cmpxchg [p], des` with the comparand in RAX: operand 0 is
+      # written back from RAX — on failure it holds the cell's actual value,
+      # which is the CAS protocol.
+      let pointee = g.atomicPointee(argCurs[2])
+      let pReg = fragOps[2].r
+      for r in atomicRegClaims(tgt.op): g.releaseStaleName(r)
+      if fragOps[0].r != RAX: g.movReg(RAX, fragOps[0].r)
+      g.ab.tree LockX64:
+        g.ab.tree CmpxchgX64:
+          g.emMemAt(pReg, pointee)
+          g.emReg fragOps[1].r
+      # Writeback to the operand's HOME, resolved now that evaluation has
+      # recorded the plan (the `emitInoutInstr` timing): the evaluated temp
+      # above holds only the incoming value.
+      var sym = argCurs[0]
+      if sym.kind == TagLit and sym.exprKind == HaddrC:
+        var inner = sym
+        inner.into:
+          sym = inner; skip inner
+          while inner.hasMore: skip inner
+      if sym.kind != Symbol:
+        lengError argCurs[0], "the destination of `" & IntrinsicNames[tgt.op] &
+                  "` must be a `var` argument naming a local", lengInfo(argCurs[0])
+      let home = g.plan.locationOfSym(sym.symId, cursorToPosition(g.buf[], sym))
+      if home.kind == NoLoc:
+        lengError argCurs[0], "`cmpxchg`'s expected operand must name a " &
+                  "local `var` (its writeback has no home to land in)",
+                  lengInfo(argCurs[0])
+      g.storeScalar(home, regLoc(RAX, home.typ))
+      dest = Location(kind: Undef)
+    for d in fragOps:
+      if d.kind == InReg and d.isTemp and
+         not (fragRes.kind == InReg and d.r == fragRes.r):
+        g.giveBack d.r
+    return
   if row.inoutOperand >= 0:
     # Two-address row: the destination operand IS its home; sources are
     # immediates (per the row) or registers.
@@ -5583,7 +5657,9 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   # (idiv) and RCX (shift count) are fixed roles in `MachineDesc`; RAX's atomic role
   # has no such home, so it is stated here. A non-atomic row claims only the R11
   # bridge, as before.
-  let claims = if tgt.op.isAtomic: atomicRegClaims(tgt.op) else: {R11}
+  let claims = if tgt.op.isAtomic or tgt.op in {XaddOp, CmpxchgOp}:
+                 atomicRegClaims(tgt.op)
+               else: {R11}
   let sealedClaims = claims - g.plan.sealed
   g.plan.seal sealedClaims
   # Resolve the result and seal it too, so an operand pick cannot land on it.

@@ -386,6 +386,24 @@ type
     #    are argc/argv/envp, which a firmware application does not have. The row
     #    answers with the cell's ADDRESS: one `lea`, like `TraceTable`.
     EfiArgsOp
+    # ── pinned atomic fragments. One instruction each; the atomic
+    #    operations themselves are Nim definitions over these in
+    #    `lib/std/atomics` (retry loops and all), not rows here.
+    LdaxrOp
+    StlxrOp
+    LdarOp
+    StlrOp
+    LdrexOp
+    StrexOp
+    LrwOp
+    ScwOp
+    XaddOp
+    CmpxchgOp                    ## `lock cmpxchg`: expected in RAX (inout
+                                 ## operand 0), desired, cell.
+    DmbOp
+    MfenceOp
+    PauseOp
+    YieldOp
 
   IntrinsicClass* = enum
     ## What kind of name the opcode is — fixed when the row is authored, and not
@@ -571,7 +589,9 @@ const
     "wrcr0", "wrcr3", "wrcr4", "wrcr8",
     "wrds", "wres", "wrss", "wrfs", "wrgs",
     "vmrun", "vmload", "vmsave", "clgi", "stgi", "invlpga",
-    "EfiArgs"]
+    "EfiArgs",
+    "ldaxr", "stlxr", "ldar", "stlr", "ldrex", "strex", "lrw", "scw",
+    "xadd", "cmpxchg", "dmb", "mfence", "pause", "yield"]
 
   Imm8 = [ptImmLit, ptNone, ptNone, ptNone, ptNone, ptNone]
     ## one operand, and the instruction encodes it — see `ptImmLit`.
@@ -579,6 +599,9 @@ const
   InoutFirst = [roInout, roIn, roIn, roIn, roIn, roIn]  ## operand 0 read and written
   NoOps = [ptNone, ptNone, ptNone, ptNone, ptNone, ptNone]     ## no operands at all
   Un = [ptAnyIntW, ptNone, ptNone, ptNone, ptNone, ptNone]     ## one integer source
+  PtrUn = [ptPtrW, ptNone, ptNone, ptNone, ptNone, ptNone]       ## one pointer source
+  ValPtr = [ptValW, ptPtrW, ptNone, ptNone, ptNone, ptNone]      ## value, then its cell
+  CmpXchgShape = [ptValW, ptValW, ptPtrW, ptNone, ptNone, ptNone] ## expected, desired, cell
   UnCount = [ptAnyIntW, ptAnyInt, ptNone, ptNone, ptNone, ptNone] ## a value plus a count
   Bin = [ptAnyIntW, ptAnyIntW, ptNone, ptNone, ptNone, ptNone] ## two same-width int sources
   FUn = [ptFloatW, ptNone, ptNone, ptNone, ptNone, ptNone]     ## one float source
@@ -1536,10 +1559,56 @@ const
     # IN the cell is written once, by the entry stub, before any Nimony code runs.
     IntrinsicRow(cls: icPortable, targets: {X64}, arity: 0,       # EfiArgs
                  params: NoOps, roles: AllIn, ret: ptRawPtr,
-                 widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {})
+                 widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+
+    # ── pinned atomic fragments ────────────────────────────────────────────
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,          # ldaxr
+                 params: PtrUn, roles: AllIn, ret: ptValW,
+                 widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,          # stlxr
+                 params: ValPtr, roles: AllIn, ret: ptAnyIntW,
+                 widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,          # ldar
+                 params: PtrUn, roles: AllIn, ret: ptValW,
+                 widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,          # stlr
+                 params: ValPtr, roles: AllIn, ret: ptVoid,
+                 widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {ThumbM}, arity: 1,       # ldrex
+                 params: PtrUn, roles: AllIn, ret: ptValW,
+                 widths: {8'u8, 16'u8, 32'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {ThumbM}, arity: 2,       # strex
+                 params: ValPtr, roles: AllIn, ret: ptAnyIntW,
+                 widths: {8'u8, 16'u8, 32'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {Rv32}, arity: 1,         # lrw
+                 params: PtrUn, roles: AllIn, ret: ptValW,
+                 widths: {32'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {Rv32}, arity: 2,         # scw
+                 params: ValPtr, roles: AllIn, ret: ptAnyIntW,
+                 widths: {32'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,          # xadd
+                 params: ValPtr, roles: InoutFirst, ret: ptValW,
+                 widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: 0, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 3,          # cmpxchg
+                 params: CmpXchgShape, roles: [roInout, roIn, roIn, roIn, roIn, roIn],
+                 ret: ptVoid,
+                 widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {},
+                 uses: {}, defs: AllArith),
+    IntrinsicRow(cls: icPinned, targets: {A64, ThumbM, Rv32}, arity: 0,  # dmb
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,          # mfence
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,          # pause
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {A64, ThumbM, Rv32}, arity: 0,  # yield
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: {}, uses: {}, defs: {})
   ]
 
-const LastIntrinsicOp* = EfiArgsOp
+const LastIntrinsicOp* = YieldOp
   ## The final row. Spelled out rather than `high(IntrinsicOp)` because this file
   ## is also compiled by nimony (it bootstraps `nimsem`), which has no iteration
   ## over an enum *type* — hence the ordinal loop below too.

@@ -4756,6 +4756,75 @@ proc emitFloatInstr(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locati
     else: FsqrtA64
   g.ab.tree tag: (g.emFReg(dest.f, bits); g.emFReg(dest.f, bits))
 
+
+proc emitAtomicFrag(g: var CodeGen; c: Cursor; tgt: InstrTarget;
+                    argCurs: seq[Cursor]; res: Location) =
+  ## One pinned atomic fragment on allocator-placed operands (see the
+  ## `isAtomic` route in `emitInstr` for the placement contract): the
+  ## single instruction the row names, nothing more. The retry loops are
+  ## Nim code in `lib/std/atomics`, not sequences here.
+  let bits = tgt.argBits
+  if res.kind == InReg and res.isTemp and not g.rb.isBoundTemp(res.r):
+    g.bindTemp(res.r, res.typ)
+  case tgt.op
+  of LdaxrOp:
+    g.ab.tree LdaxrA64:
+      g.emReg res.r
+      g.emReg g.instrOperandReg(argCurs[0])
+      if bits != 64: g.ab.intLit bits
+  of LdarOp:
+    g.ab.tree LdarA64:
+      g.emReg res.r
+      g.emReg g.instrOperandReg(argCurs[0])
+      if bits != 64: g.ab.intLit bits
+  of LdrexOp:
+    g.ab.tree LdrexM:
+      g.emReg res.r
+      g.emReg g.instrOperandReg(argCurs[0])
+      g.ab.intLit bits
+  of LrwOp:
+    g.ab.tree LrwRv:
+      g.emReg res.r
+      g.emReg g.instrOperandReg(argCurs[0])
+  of StlxrOp, StrexOp, ScwOp, StlrOp:
+    # The status must not alias the value register (unpredictable on
+    # AArch64/Thumb, and the sc.w destination is its first operand), so a
+    # value the allocator placed in the result register moves aside first.
+    var valReg = g.instrOperandReg(argCurs[0])
+    var scratch: seq[Reg] = @[]
+    if tgt.op != StlrOp and valReg == res.r:
+      scratch = g.takeWideRegs(1, "an exclusive store")
+      g.movReg(scratch[0], valReg)
+      valReg = scratch[0]
+    let pReg = g.instrOperandReg(argCurs[1])
+    case tgt.op
+    of StlxrOp:
+      g.ab.tree StlxrA64:
+        g.emReg res.r
+        g.emReg valReg
+        g.emReg pReg
+        if bits != 64: g.ab.intLit bits
+    of StrexOp:
+      g.ab.tree StrexM:
+        g.emReg res.r
+        g.emReg valReg
+        g.emReg pReg
+        g.ab.intLit bits
+    of ScwOp:
+      g.ab.tree ScwRv:
+        g.emReg res.r
+        g.emReg valReg
+        g.emReg pReg
+    else:
+      g.ab.tree StlrA64:
+        g.emReg valReg
+        g.emReg pReg
+        if bits != 64: g.ab.intLit bits
+    if scratch.len > 0: g.dropWideRegs(scratch)
+  else:
+    lengError c, "`" & IntrinsicNames[tgt.op] & "` is not an atomic fragment",
+              lengInfo(c)
+
 proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED a64 `(instr SYM X*)`: operand placement inline (pool → survivor,
   ## never a bridge — the atomics own x14/x15/x16); resolved operand Locations
@@ -4866,6 +4935,12 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
       # the buffer interns a tag by its spelling — so one tag serves both, and
       # the `MInst` twin was only ever a second Nim name for the same string.
       g.ab.keyword YieldA64
+    of YieldOp:
+      g.ab.keyword YieldA64
+    of DmbOp:
+      # One spelling for both Arm profiles and (as `fence rw, rw`) RV32: the
+      # tag interns by spelling and each back end reads it as its barrier.
+      g.ab.keyword DmbA64
     else:
       raiseAssert "arkham arm: no lowering for the nullary intrinsic `" &
                   IntrinsicNames[tgt.op] & "`"
@@ -4910,6 +4985,12 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   if sealedHere: g.plan.unseal {res.r}
   if tgt.op.isAtomic:
     g.emitAtomicInstr(c, tgt.op, argCurs, res)
+    for d in ops:
+      if not (res.kind == InReg and d.kind == InReg and d.r == res.r): g.freeVal(d)
+    return
+  if tgt.op in {LdaxrOp, StlxrOp, LdarOp, StlrOp, LdrexOp, StrexOp,
+                LrwOp, ScwOp}:
+    g.emitAtomicFrag(c, tgt, argCurs, res)
     for d in ops:
       if not (res.kind == InReg and d.kind == InReg and d.r == res.r): g.freeVal(d)
     return

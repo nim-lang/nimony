@@ -789,6 +789,47 @@ proc asmInstr*(g: var CodeGen; destC: Cursor; dst: Reg; c: Cursor) =
     g.ab.tree CtzRv: (g.emReg dst; g.emReg src)
   of CpopOp:
     g.ab.tree CpopRv: (g.emReg dst; g.emReg src)
+  of LdaxrOp:
+    g.ab.tree LdaxrA64:
+      g.emReg dst
+      g.emReg g.asmRegOf(argCurs[0])
+      if bits != 64: g.ab.intLit bits
+  of LdarOp:
+    g.ab.tree LdarA64:
+      g.emReg dst
+      g.emReg g.asmRegOf(argCurs[0])
+      if bits != 64: g.ab.intLit bits
+  of LdrexOp:
+    g.ab.tree LdrexM:
+      g.emReg dst
+      g.emReg g.asmRegOf(argCurs[0])
+      g.ab.intLit bits
+  of LrwOp:
+    g.ab.tree LrwRv:
+      g.emReg dst
+      g.emReg g.asmRegOf(argCurs[0])
+  of StlxrOp:
+    g.ab.tree StlxrA64:
+      g.emReg dst
+      g.emReg g.asmRegOf(argCurs[0])
+      g.emReg g.asmRegOf(argCurs[1])
+      if bits != 64: g.ab.intLit bits
+  of StrexOp:
+    g.ab.tree StrexM:
+      g.emReg dst
+      g.emReg g.asmRegOf(argCurs[0])
+      g.emReg g.asmRegOf(argCurs[1])
+      g.ab.intLit bits
+  of ScwOp:
+    g.ab.tree ScwRv:
+      g.emReg dst
+      g.emReg g.asmRegOf(argCurs[0])
+      g.emReg g.asmRegOf(argCurs[1])
+  of StlrOp:
+    g.ab.tree StlrA64:
+      g.emReg g.asmRegOf(argCurs[0])
+      g.emReg g.asmRegOf(argCurs[1])
+      if bits != 64: g.ab.intLit bits
   of RevOp:
     if g.md.arch in {Rv32, ThumbM}:
       if bits == 64:

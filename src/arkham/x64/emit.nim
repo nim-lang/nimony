@@ -1544,10 +1544,10 @@ proc atomicRegClaims*(op: IntrinsicOp): set[Reg] =
   ##    `needsWork` test below, and the two must stay in step).
   result = default(set[Reg])
   if op in {AtomicCompareExchangeOp, AtomicFetchAndOp, AtomicFetchOrOp,
-            AtomicFetchXorOp}:
+            AtomicFetchXorOp, CmpxchgOp}:
     result.incl RAX
   if op notin {AtomicLoadOp, AtomicCompareExchangeOp, AtomicThreadFenceOp,
-               AtomicSignalFenceOp}:
+               AtomicSignalFenceOp, CmpxchgOp}:
     result.incl R11
 
 proc inPlaceIntrinsicX64*(op: IntrinsicOp): bool {.inline.} =
@@ -1566,11 +1566,13 @@ proc emitNullaryIntrinsicX64*(g: var CodeGen; op: IntrinsicOp) =
   ## which is exactly why the two call sites below can take it before any of that
   ## machinery runs.
   case op
-  of CpuRelaxOp:
+  of CpuRelaxOp, PauseOp:
     # `pause` is a `rep nop`: architecturally a no-op, so it needs no CPU feature
     # test, and it clobbers nothing — not a register, not a flag, not memory. The
     # register allocator therefore has nothing to hear about this node.
     g.ab.keyword PauseX64
+  of MfenceOp:
+    g.ab.keyword MfenceX64
   of SyscallOp:
     # The bare instruction. Unlike a `(syproc …)` call site — where arkham marshals
     # the arguments into the syscall ABI registers and declares the clobbers — this
