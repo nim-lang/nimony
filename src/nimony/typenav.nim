@@ -365,6 +365,8 @@ proc tupatType(c: var TypeCache; n: Cursor; flags: set[GetTypeFlag]): Cursor =
         skip tupType
         dec idx
       result = getTupleFieldType(tupType)
+  elif tupType.typeKind == ErrT:
+    result = tupType # the tuple is an error already
   elif tupType.typeKind in {ProctypeT, ItertypeT} and procHasPragma(tupType, ClosureP):
     # A `.closure` value is the pair (fn, env) once hexer's lambdalifting has
     # lowered it: `(tupat v 0)` is the routine, `(tupat v 1)` its environment.
@@ -512,6 +514,8 @@ proc getTypeImpl(c: var TypeCache; n: Cursor; flags: set[GetTypeFlag]): Cursor =
       inc result # to the element type
     of CstringT:
       result = c.builtins.charType
+    of ErrT:
+      discard "the base is an error already"
     else:
       result = c.builtins.autoType # still an error
   of PluginCallX:
@@ -533,6 +537,8 @@ proc getTypeImpl(c: var TypeCache; n: Cursor; flags: set[GetTypeFlag]): Cursor =
       inc result # element type
     of CstringT:
       result = c.builtins.charType
+    of ErrT:
+      discard "the base is an error already"
     else:
       result = c.builtins.autoType # still an error
   of PragmaxX:
@@ -594,6 +600,8 @@ proc getTypeImpl(c: var TypeCache; n: Cursor; flags: set[GetTypeFlag]): Cursor =
     let fld = n.symId
 
     var objType = skipToObjectBody skipModifier getTypeImpl(c, obj, flags)
+    # A field of an expression that is an error already: see `ErrX`.
+    if objType.typeKind == ErrT: return objType
 
     result = typeOfField(c, objType, fld)
     if cursorIsNil(result):
