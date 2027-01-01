@@ -865,11 +865,11 @@ proc addMemIntrinsicDecl*(dest: var TokenBuf; suffix: string; op: IntrinsicOp) =
   dest.closeTag()                             # proc
 
 proc runMemIdioms*(buf: var TokenBuf; m: ptr MainModule; params: Cursor;
-                   opts: MemOpts; suffix: string;
-                   used: var set[IntrinsicOp]): int =
-  ## Replace every zero-fill loop in the body with a `zeroMemIns` and every
-  ## copy loop with a `copyMemIns`; returns how many. `used` collects the rows
-  ## the module then needs declarations for (`addMemIntrinsicDecl`).
+                   opts: MemOpts; suffix: string): int =
+  ## Merge adjacent constant field stores (the `mergeWordBytes` stage).
+  ## The loop-idiom stage that rewrote fills/copies to `zeroMemIns`/
+  ## `copyMemIns` rows is gone with the rows: fills and copies are Nim
+  ## loops in `system/memory` now, and the back ends lower those.
   ## `m` must have the proc's scope open with its params registered.
   result = 0
   if m == nil: return
@@ -890,4 +890,3 @@ proc runMemIdioms*(buf: var TokenBuf; m: ptr MainModule; params: Cursor;
     var nb = patch.apply()
     buf = ensureMove(nb)
     result = s.sites.len
-  used = used + s.used

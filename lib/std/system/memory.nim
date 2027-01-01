@@ -28,20 +28,56 @@
 # (an array span); the regions of a copy must not overlap. Only a `size` that is
 # not a literal runs a loop.
 
-func zeroMemIns*[T](dest: var T) {.intrinsic: "zeroMemIns".}
+# The block operations are plain Nim loops over the locations' bytes:
+# the definitions live here, once, and every backend lowers the loops
+# (the C compiler folds them to memset/memcpy calls of its own; the
+# native back end emits the stores). Word-at-a-time fast paths can grow
+# in these bodies without any caller changing.
+func zeroMemIns*[T](dest: var T) =
   ## Sets every byte of `dest` to zero. Runs no destructor: like `zeroMem`, it is
   ## for plain data.
-func zeroMemIns*[T](dest: var T; size: int) {.intrinsic: "zeroMemIns".}
+  when T is SomeNumber or T is bool or T is enum or T is ptr or T is pointer:
+    dest = cast[T](0)
+  else:
+    {.cast(noSideEffect).}:
+      let p = cast[ptr UncheckedArray[byte]](addr dest)
+      for i in 0 ..< sizeof(T):
+        p[i] = 0
+func zeroMemIns*[T](dest: var T; size: int) =
   ## Sets `size` bytes starting at `dest` to zero.
-func copyMemIns*[T](dest: var T; src: T) {.intrinsic: "copyMemIns".}
+  {.cast(noSideEffect).}:
+    let p = cast[ptr UncheckedArray[byte]](addr dest)
+    for i in 0 ..< size:
+      p[i] = 0
+func copyMemIns*[T](dest: var T; src: T) =
   ## Copies the bytes of `src` to `dest`. Runs no hook: for plain data.
-func copyMemIns*[T](dest: var T; src: T; size: int) {.intrinsic: "copyMemIns".}
+  {.cast(noSideEffect).}:
+    let d = cast[ptr UncheckedArray[byte]](addr dest)
+    let s = cast[ptr UncheckedArray[byte]](unsafeAddr src)
+    for i in 0 ..< sizeof(T):
+      d[i] = s[i]
+func copyMemIns*[T](dest: var T; src: var T; size: int) =
   ## Copies `size` bytes starting at `src` to `dest`. The regions must not overlap.
-func cmpMemIns*[T](a, b: T): int32 {.intrinsic: "cmpMemIns".}
+  ## `src` is a location, not a value: with a byte `T` the caller passes the
+  ## first source byte as an lvalue and this reads `size` bytes from there.
+  {.cast(noSideEffect).}:
+    let d = cast[ptr UncheckedArray[byte]](addr dest)
+    let s = cast[ptr UncheckedArray[byte]](addr src)
+    for i in 0 ..< size:
+      d[i] = s[i]
+func cmpMemIns*[T](a, b: T): int32 =
   ## Compares the bytes of `a` and `b` in memory order; the sign of the result
   ## is that of `memcmp`'s (its magnitude is unspecified).
-func cmpMemIns*[T](a, b: T; size: int): int32 {.intrinsic: "cmpMemIns".}
-  ## Compares `size` bytes starting at `a` and `b`.
+  cmpMemIns(a, b, sizeof(T))
+func cmpMemIns*[T](a: var T; b: var T; size: int): int32 =
+  ## Compares `size` bytes starting at `a` and `b` (both locations, as in
+  ## `copyMemIns`).
+  let pa = cast[ptr UncheckedArray[byte]](addr a)
+  let pb = cast[ptr UncheckedArray[byte]](addr b)
+  result = 0
+  for i in 0 ..< size:
+    if pa[i] != pb[i]:
+      return (if pa[i] < pb[i]: -1'i32 else: 1'i32)
 
 func copyMem*(dest, src: pointer; size: int) {.inline.} =
   ## Copies `size` bytes from `src` to `dest`. The regions must not overlap.
@@ -92,7 +128,8 @@ func moveMem*(dest, src: pointer; size: int) =
 
 func cmpMem*(a, b: pointer; size: int): int {.inline.} =
   ## Lexicographically compares `size` bytes at `a` and `b`.
-  result = cmpMemIns(cast[ptr byte](a)[], cast[ptr byte](b)[], size)
+  {.cast(noSideEffect).}:
+    result = cmpMemIns(cast[ptr byte](a)[], cast[ptr byte](b)[], size)
 
 func zeroMem*(dest: pointer; size: int) {.inline.} =
   ## Sets `size` bytes at `dest` to zero.
