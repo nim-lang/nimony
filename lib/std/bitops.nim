@@ -76,14 +76,17 @@ func trailingZeroBits*[T: BitInteger](x: T): int {.inline.} =
   ## Returns the number of trailing zero bits of `x`, or the bit width when
   ## `x` is `0`.
   if x == T(0): result = bitWidth(x)
-  elif sizeof(T) == 8: result = bitCtz64(cast[uint64](x)).int
-  elif sizeof(T) == 4: result = bitCtz32(cast[uint32](x)).int
   else:
-    var v = x
-    result = 0
-    while (v and T(1)) == T(0):
-      v = v shr 1
-      inc result
+    when sizeof(T) == 8:
+      result = bitCtz64(cast[uint64](x)).int
+    elif sizeof(T) == 4:
+      result = bitCtz32(cast[uint32](x)).int
+    else:
+      var v = x
+      result = 0
+      while (v and T(1)) == T(0):
+        v = v shr 1
+        inc result
 
 # --- leadingZeroBits ---
 
@@ -91,15 +94,18 @@ func leadingZeroBits*[T: BitInteger](x: T): int {.inline.} =
   ## Returns the number of leading (most-significant) zero bits of `x`, or the
   ## bit width when `x` is `0`.
   if x == T(0): result = bitWidth(x)
-  elif sizeof(T) == 8: result = bitClz64(cast[uint64](x)).int
-  elif sizeof(T) == 4: result = bitClz32(cast[uint32](x)).int
   else:
-    let topBit = T(1) shl (bitWidth(x) - 1)
-    var v = x
-    result = 0
-    while (v and topBit) == T(0):
-      v = v shl 1
-      inc result
+    when sizeof(T) == 8:
+      result = bitClz64(cast[uint64](x)).int
+    elif sizeof(T) == 4:
+      result = bitClz32(cast[uint32](x)).int
+    else:
+      let topBit = T(1) shl (bitWidth(x) - 1)
+      var v = x
+      result = 0
+      while (v and topBit) == T(0):
+        v = v shl 1
+        inc result
 
 # --- bitand / bitor / bitxor / bitnot ---
 

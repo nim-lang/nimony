@@ -47,15 +47,19 @@ func zeroMemIns*[T](dest: var T; size: int) =
   ## Sets `size` bytes starting at `dest` to zero.
   {.cast(noSideEffect).}:
     let p = cast[ptr UncheckedArray[byte]](addr dest)
-    for i in 0 ..< size:
+    var i = 0
+    if (cast[uint](p) and 7'u) == 0:
+      let pw = cast[ptr UncheckedArray[uint64]](p)
+      while i + 8 <= size:
+        pw[i shr 3] = 0
+        i += 8
+    while i < size:
       p[i] = 0
+      inc i
 func copyMemIns*[T](dest: var T; src: T) =
   ## Copies the bytes of `src` to `dest`. Runs no hook: for plain data.
-  {.cast(noSideEffect).}:
-    let d = cast[ptr UncheckedArray[byte]](addr dest)
-    let s = cast[ptr UncheckedArray[byte]](unsafeAddr src)
-    for i in 0 ..< sizeof(T):
-      d[i] = s[i]
+  var s = src
+  copyMemIns(dest, s, sizeof(T))
 func copyMemIns*[T](dest: var T; src: var T; size: int) =
   ## Copies `size` bytes starting at `src` to `dest`. The regions must not overlap.
   ## `src` is a location, not a value: with a byte `T` the caller passes the
@@ -63,8 +67,16 @@ func copyMemIns*[T](dest: var T; src: var T; size: int) =
   {.cast(noSideEffect).}:
     let d = cast[ptr UncheckedArray[byte]](addr dest)
     let s = cast[ptr UncheckedArray[byte]](addr src)
-    for i in 0 ..< size:
+    var i = 0
+    if (cast[uint](d) and 7'u) == 0 and (cast[uint](s) and 7'u) == 0:
+      let dw = cast[ptr UncheckedArray[uint64]](d)
+      let sw = cast[ptr UncheckedArray[uint64]](s)
+      while i + 8 <= size:
+        dw[i shr 3] = sw[i shr 3]
+        i += 8
+    while i < size:
       d[i] = s[i]
+      inc i
 func cmpMemIns*[T](a, b: T): int32 =
   ## Compares the bytes of `a` and `b` in memory order; the sign of the result
   ## is that of `memcmp`'s (its magnitude is unspecified).
@@ -75,9 +87,21 @@ func cmpMemIns*[T](a: var T; b: var T; size: int): int32 =
   let pa = cast[ptr UncheckedArray[byte]](addr a)
   let pb = cast[ptr UncheckedArray[byte]](addr b)
   result = 0
-  for i in 0 ..< size:
+  var i = 0
+  if (cast[uint](pa) and 7'u) == 0 and (cast[uint](pb) and 7'u) == 0:
+    let paw = cast[ptr UncheckedArray[uint64]](pa)
+    let pbw = cast[ptr UncheckedArray[uint64]](pb)
+    while i + 8 <= size:
+      if paw[i shr 3] != pbw[i shr 3]:
+        # First differing byte in memory order decides.
+        for j in 0 ..< 8:
+          if pa[i + j] != pb[i + j]:
+            return (if pa[i + j] < pb[i + j]: -1'i32 else: 1'i32)
+      i += 8
+  while i < size:
     if pa[i] != pb[i]:
       return (if pa[i] < pb[i]: -1'i32 else: 1'i32)
+    inc i
 
 func copyMem*(dest, src: pointer; size: int) {.inline.} =
   ## Copies `size` bytes from `src` to `dest`. The regions must not overlap.
