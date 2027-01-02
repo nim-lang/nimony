@@ -340,7 +340,11 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
     elif hasParRi and n.hasMore and n.kind == StrLit:
       let opName = pool.strings[n.strId]
       let op = intrinsicOpByName(opName, cls)
-      if op == NoIntrinsicOp:
+      if op == NoIntrinsicOp and pk == IntrinsicP and
+         isBitBuiltinWrapper(opName):
+        discard   # a builtin-wrapper tag the frontend itself emitted
+                  # (see the ImportcP arm); hexer forwards these calls
+      elif op == NoIntrinsicOp:
         buildErr c, dest, n.info, "unknown " & $pk & ": " & opName
       else:
         crucial.intrinsic = op
@@ -392,6 +396,18 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       crucial.headerFileTok = dest[idx]
     # Finalize expression
     dest.addParRi()
+    if pk == ImportcP and crucial.externName.len > 0:
+      # A GCC bit builtin is a Nim wrapper in disguise: tag the decl with
+      # the wrapper's name so hexer rewrites calls to a plain call to the
+      # definition in `system/countbits_impl` — the C name never reaches a
+      # backend. No row is involved, so `crucial.intrinsic` stays
+      # NoIntrinsicOp and the row signature check does not fire.
+      let wrapper = builtinWrapper(crucial.externName)
+      if wrapper.len > 0:
+        crucial.flags.incl IntrinsicP
+        dest.addParLe(IntrinsicP, info)
+        dest.addStrLit(wrapper, info)
+        dest.addParRi()
   of PluginP:
     # `.plugin: "path"` — single-string form. (The historical
     # `("path", "<version>")` tuple form, which selected between the Nim 2

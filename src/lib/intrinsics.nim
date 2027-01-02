@@ -35,12 +35,6 @@ import platform
 type
   IntrinsicOp* = enum
     NoIntrinsicOp
-    # ── portable (`{.intrinsic: "X".}`): a lowering exists on every target,
-    #    possibly as several instructions.
-    CtzOp
-    ClzOp
-    PopcountOp
-    BswapOp
     # ── target-pinned (`{.instruction: "X".}`): exactly one machine instruction.
     #    The name is the nifasm instruction tag.
     BsfOp
@@ -52,6 +46,9 @@ type
     ClzPinnedOp
     RbitOp
     RevOp
+    CtzPinnedOp                  ## Zbb `ctz`: the one count-trailing-zeros
+                                 ## spelling that is a single instruction.
+    CpopOp                       ## Zbb `cpop`: population count, one instruction.
     # ── flags. Two shapes: an instruction that defines flags and returns
     #    nothing, and a zero-operand `bool` that reads one. There is no flag
     #    type and no flag variable — see `doc/intrinsics.md` §6.
@@ -523,8 +520,9 @@ type
 
 const
   IntrinsicNames*: array[IntrinsicOp, string] = [
-    "", "Ctz", "Clz", "Popcount", "Bswap",
+    "",
     "bsf", "bsr", "popcnt", "bswap", "rol", "ror", "clz", "rbit", "rev",
+    "ctz", "cpop",
     "cmp", "test",
     # nifasm's own condition tags, verbatim — `of` and `no` included. They were
     # once `ovf`/`novf` because the pragma argument was an identifier, and a Nim keyword
@@ -538,8 +536,8 @@ const
     # reconcile, and a reader of one file can trust the other.
     "add", "sub", "and", "or", "xor", "shl", "shr", "sar",
     "neg", "not", "inc", "dec",
-    # The atomics are portable rows, so — like `Ctz`/`Bswap` — the name is a
-    # capitalised opcode rather than a mnemonic: there is no single instruction to
+    # The atomics are portable rows, so the name is a capitalised opcode
+    # rather than a mnemonic: there is no single instruction to
     # name after. It reads as the C builtin with the `__atomic_` prefix dropped and
     # the words joined, which is the mapping the C back end then undoes.
     "AtomicLoad", "AtomicStore", "AtomicExchange", "AtomicCompareExchange",
@@ -701,28 +699,6 @@ const
                  params: NoOps, roles: AllIn, ret: ptNone,
                  widths: {}, tie: -1, effects: {}, uses: {}, defs: {}),
 
-    # ── portable ───────────────────────────────────────────────────────────
-    # `Ctz`/`Clz`/`Popcount` count bits, so the result is an `int32` on every
-    # target regardless of the operand width — matching `__builtin_ctz` and
-    # nimony's `countTrailingZeroBits` family.
-    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,
-                 params: Un, roles: AllIn, ret: ptInt32,
-                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,
-                 params: Un, roles: AllIn, ret: ptInt32,
-                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    # `Popcount` lowers to SSE4.2 `POPCNT` on x86-64, AdvSIMD `vpopcnt` on AArch64,
-    # and a SWAR expansion on Cortex-M/RV32. RV32 selects the Zbb `cpop`
-    # instruction when the feature is enabled and keeps the expansion otherwise;
-    # 64-bit operands on the 32-bit targets are counted a word at a time.
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 1,
-                 params: Un, roles: AllIn, ret: ptInt32,
-                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    # A byte swap preserves the width, so `W` appears on both sides.
-    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,
-                 params: Un, roles: AllIn, ret: ptAnyIntW,
-                 widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-
     # ── x86-64 ─────────────────────────────────────────────────────────────
     # `bsf`/`bsr` leave the destination unmodified when the source is zero, so
     # they are strictly `inout` on the machine. The row declares the result a
@@ -757,17 +733,23 @@ const
                  widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
 
     # ── AArch64 ────────────────────────────────────────────────────────────
-    # Three-address, so no tie. `clz(rbit(x))` is the a64 `Ctz`; RV32's
-    # `clz`/`rev` gate on Zbb; `rbit` stays A64-only.
-    IntrinsicRow(cls: icPinned, targets: {A64, Rv32}, exts: {ceZbb}, arity: 1,
+    # Three-address, so no tie. `clz(rbit(x))` is the a64 `Ctz`; Rv32's bit
+    # scans gate on Zbb, ThumbM has `clz`/`rbit`/`rev` in hardware.
+    IntrinsicRow(cls: icPinned, targets: {A64, Rv32, ThumbM}, exts: {ceZbb}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {A64, ThumbM}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {A64, Rv32}, exts: {ceZbb}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {A64, Rv32, ThumbM}, exts: {ceZbb}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {Rv32}, exts: {ceZbb}, arity: 1,
+                 params: Un, roles: AllIn, ret: ptAnyIntW,
+                 widths: {32'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {Rv32}, exts: {ceZbb}, arity: 1,
+                 params: Un, roles: AllIn, ret: ptAnyIntW,
+                 widths: {32'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 
     # ── flags ──────────────────────────────────────────────────────────────
     # `cmp`/`test` compute nothing and return nothing: their whole output is in
@@ -1571,6 +1553,29 @@ func intrinsicOpByName*(name: string; cls: IntrinsicClass): IntrinsicOp =
     let op = IntrinsicOp(i)
     if IntrinsicNames[op] == name and IntrinsicRows[op].cls == cls:
       return op
+
+func builtinWrapper*(name: string): string =
+  ## The Nim wrapper a GCC bit builtin name forwards to, or "".
+  ## The frontend tags `importc` decls with these names with the wrapper's
+  ## name, so hexer rewrites calls to the definition in
+  ## `system/countbits_impl` and no backend ever sees a C builtin name.
+  result = case name
+    of "__builtin_popcount": "bitPopcount32"
+    of "__builtin_popcountll": "bitPopcount64"
+    of "__builtin_clz": "bitClz32"
+    of "__builtin_clzll": "bitClz64"
+    of "__builtin_ctz": "bitCtz32"
+    of "__builtin_ctzll": "bitCtz64"
+    of "__builtin_bswap16": "bitBswap16"
+    of "__builtin_bswap32": "bitBswap32"
+    of "__builtin_bswap64": "bitBswap64"
+    else: ""
+
+func isBitBuiltinWrapper*(name: string): bool =
+  ## Is `name` one of the wrapper names `builtinWrapper` returns?
+  result = name in ["bitPopcount32", "bitPopcount64", "bitClz32", "bitClz64",
+                    "bitCtz32", "bitCtz64", "bitBswap16", "bitBswap32",
+                    "bitBswap64"]
 
 func isFlagRead*(r: IntrinsicRow): bool {.inline.} =
   ## A row whose value is a machine flag rather than a register: `bool` result,

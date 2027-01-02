@@ -74,13 +74,6 @@ func cBuiltinFor*(op: IntrinsicOp; bits: int): string =
   ## macro. Target-pinned rows have no portable C spelling by construction and
   ## return "" — the C backend rejects them rather than guessing an equivalent.
   case op
-  of CtzOp:      (if bits <= 32: "__builtin_ctz" else: "__builtin_ctzll")
-  of ClzOp:      (if bits <= 32: "__builtin_clz" else: "__builtin_clzll")
-  of PopcountOp: (if bits <= 32: "__builtin_popcount" else: "__builtin_popcountll")
-  of BswapOp:
-    if bits <= 16: "__builtin_bswap16"
-    elif bits <= 32: "__builtin_bswap32"
-    else: "__builtin_bswap64"
   # The atomics map back to the `__atomic_*` builtins their declarations used to
   # `importc` directly, so the generated C is unchanged by their becoming rows.
   # `bits` is not consulted: unlike the bit-counting builtins these are

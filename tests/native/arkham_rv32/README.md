@@ -22,13 +22,11 @@ tests and the a64 stress pass skipped on every push, and the run was green.
 each fixture's exit code against its `.exitcode` file. The quarantine list lives
 in `tester.nim` beside the pass.
 
-`tester.rv32ZbbTests` compiles the shared popcount fixture twice: the baseline
-RV32IMAFD run must emit the SWAR fallback, while `--cpuExtension:zbb` must select
-`cpop` and is run under `-cpu rv32,zbb=on`. It then compiles the shared
-`clz_builtins` and `ctz_builtins` fixtures: baseline must use the SWAR
-fallback, while `--cpuExtension:zbb` must select `clz` for both the 32-bit form and
-the high/low split of the 64-bit form. Both runs must return the same result.
-Zbb is opt-in because the baseline target does not promise it.
+`tester.rv32ZbbTests` runs `popcount_intrinsic` in this directory twice:
+baseline RV32 expands it to SWAR, `--cpuExtension:zbb` selects `cpop` and
+runs under `-cpu rv32,zbb=on`. The portable `Clz`/`Ctz` rows claim no RV32
+target; their fixtures (`clz_builtins`/`ctz_builtins` in
+`tests/native/arkham`) run on A64/x64.
 
 ## 126 of 130 shared, plus 4 RV32-native — and nothing left unsupported
 

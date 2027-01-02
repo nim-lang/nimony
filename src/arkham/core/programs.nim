@@ -49,9 +49,15 @@ type
     sysNr*: int              ## x86-64 Linux syscall number (when `syscall`)
     sysNrA64*: int           ## AArch64 Linux syscall number (when `syscall`); `-1` if
                              ## the name has no syscall on that arch
-    memIntrin*: string       ## non-empty → a mem* intrinsic (memcpy/…) lowered inline
-    bitBuiltin*: string      ## non-empty → a GCC bit builtin (`__builtin_ctzll`, …)
-                             ## lowered inline to a native bit instruction (bsf/bsr/…)
+    wasmMem*: string         ## non-empty → `__builtin_wasm_memory_size`/`_grow`: the
+                             ## web back end lowers these inline to the page pair.
+                             ## (The GCC bit builtins that once shared this slot are
+                             ## rewritten to wrapper calls by the frontend.)
+    extName*: string         ## the C name an extern target was imported under
+                             ## (`importc` spelling, Mach-O `_`-prefixed like
+                             ## `Extern.extName`); empty for non-externs. The freestanding
+                             ## mem* inline dispatch in risc `emitCall` keys on it:
+                             ## an embedded target has no extproc to call through.
     retFloat*: bool          ## true → returns a float (in v0)
     retType*: Cursor         ## the proc's return-type cursor (for `getType`)
     sigType*: Cursor         ## the proc's SIGNATURE as a `(proctype …)` — the type of the
@@ -165,6 +171,10 @@ type
                                             ## (nimony `--os:PATH`): SysV throughout, no
                                             ## libc, no raw Linux syscalls; nifasm's stub
                                             ## calls the OS module's hooks around `main`
+    embedded*: bool                        ## a bare-metal risc image (Cortex-M/RV32): no
+                                            ## libc and no `(extproc …)` emission, so a mem*
+                                            ## `importc` classifies for inline lowering
+                                            ## instead of as an extern (see `collect`)
     efi*: bool                             ## UEFI application (bare-metal x86-64): SysV
                                             ## inside, like every arkham image, with Win64
                                             ## at the firmware boundary in both directions
@@ -918,7 +928,7 @@ proc checkImportLib*(tgt: CallTarget) =
 proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
               darwin = false; windows = false; crtEntry = false;
               freebsd = false; facts: seq[string] = @[]; efi = false;
-              freestanding = false): Program =
+              freestanding = false; embedded = false): Program =
   ## `darwin` selects the Mach-O target, which links dynamically against
   ## libSystem (dyld + PLT). Unlike the static-ELF Linux target, an `importc`'d
   ## libc name there resolves through the dynamic linker, so it must go through
@@ -943,7 +953,7 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                    pool: buf.pool, thisModule: buf.pool.strings.getOrIncl(
                      splitModulePath(inputPath).name),
                    darwin: darwin, windows: windows, crtEntry: crtEntry, efi: efi, freestanding: freestanding,
-                   freebsd: freebsd)
+                   embedded: embedded, freebsd: freebsd)
   block:
     # A standalone `(proctype)` parsed against the shared tag pool; its cursor
     # outlives this buffer (the owner refcount keeps the data alive).
@@ -1067,21 +1077,8 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
           # `(instr …)`, which never routes through `callTarget`.
           result.instrTarget[pname] = InstrTarget(op: intrinsic, retType: retType,
                                                   argBits: firstIntParamBits(procStart))
-        elif importcN in ["memcpy", "memmove", "memset", "memcmp"]:
-          # C mem* intrinsic: lowered inline (no libc dependency) — see genMemIntrin.
-          result.callTarget[pname] = CallTarget(memIntrin: importcN, retType: retType, sigType: sigType)
-        elif importcN in ["__builtin_ctzll", "__builtin_ctz",
-                          "__builtin_clzll", "__builtin_clz",
-                          "__builtin_popcountll", "__builtin_popcount",
-                          "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64",
-                          "__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
-          # GCC bit builtin (count-trailing/leading-zeros, popcount, byte-swap):
-          # lowered inline to a native bit instruction — no libc/extproc. See
-          # `emitBitBuiltin`. (nimony's `firstSetBit`/`countTrailingZeroBits`
-          # reach `ctz64` ⇒ `__builtin_ctzll` ⇒ a single `bsf`; clz and clzll
-          # share the path, splitting a 64-bit operand on 32-bit targets and
-          # using a SWAR fallback on baseline RV32.)
-          result.callTarget[pname] = CallTarget(bitBuiltin: importcN, retType: retType, sigType: sigType)
+        elif importcN in ["__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
+          result.callTarget[pname] = CallTarget(wasmMem: importcN, retType: retType, sigType: sigType)
         elif result.rawSyscalls and importcN.len > 0 and
             lookupSyscall(importcN, result.freebsd).found:
           # A Linux syscall: lowered to a raw kernel trap (no libc, no PLT). Emitted
@@ -1103,6 +1100,16 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
           if not already:
             result.syscalls.add SyscallProc(asmName: asmN, decl: procStart,
                                             sysNr: x64Nr, sysNrA64: a64Nr)
+        elif (result.embedded or result.freestanding) and importcN in ["memcpy", "memmove", "memset", "memcmp"]:
+          # Freestanding mem* builtin: an embedded image has no libc and the
+          # risc drivers declare no `(extproc …)`, so registering it as an
+          # extern would leave an unresolvable prepare (RV32) or trip
+          # cortexm's extern refusal. Classify it under its own name with the
+          # C name in `extName`; risc `emitCall` lowers it inline there.
+          # Hosted targets take the generic extern path below (PLT).
+          result.callTarget[pname] = CallTarget(asmName: pname, extern: false,
+                                                extName: importcN,
+                                                retType: retType, sigType: sigType)
         elif importcN.len > 0:
           # A basename-only `write.0` has one dot, so the render would treat it as
           # module-LOCAL and leave it out of the `.index` — unresolvable when this
@@ -1121,6 +1128,7 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
           result.callTarget[pname] = CallTarget(asmName: asmN, extern: true,
                                                 isVarargs: fixed >= 0, fixedParams: fixed,
                                                 retFloat: retFloat, retType: retType, sigType: sigType,
+                                                extName: (if darwin: "_" & importcN else: importcN),
                                                 missingImportLib: missingImportLib(result, importcN, dllN))
           result.needsLibSystem = true
         else:
@@ -1281,23 +1289,23 @@ proc foreignCallTarget*(p: var Program; sym: SymId): CallTarget =
     while d.hasMore: skip d                    # body
   let sigType = procSigType(declCur)
   # A cross-module call must classify the foreign decl EXACTLY as the owning
-  # module's pass 0 did (see `collect`): an `importc`'d syscall / mem*
-  # intrinsic / bit builtin is lowered inline (or to a `<name>.sys.<mod>` syproc
-  # the foreign module emits), NOT called by its plain `<name>.0.<mod>` symbol —
-  # which would be an unresolved extern. The asm symbol for a foreign syscall is
-  # the foreign module's `<importc>.sys.<that module>` (its suffix is `s.module`).
-  if importcN in ["memcpy", "memmove", "memset", "memcmp"]:
-    result = CallTarget(memIntrin: importcN, retType: retType, sigType: sigType)
-  elif importcN in ["__builtin_ctzll", "__builtin_ctz",
-                    "__builtin_clzll", "__builtin_clz",
-                    "__builtin_popcountll", "__builtin_popcount",
-                    "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64",
-                    "__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
-    result = CallTarget(bitBuiltin: importcN, retType: retType, sigType: sigType)
+  # module's pass 0 did (see `collect`): an `importc`'d syscall is lowered
+  # to a `<name>.sys.<mod>` syproc the foreign module emits, NOT called by
+  # its plain `<name>.0.<mod>` symbol — which would be an unresolved extern.
+  # The asm symbol for a foreign syscall is the foreign module's
+  # `<importc>.sys.<that module>` (its suffix is `s.module`).
+  if importcN in ["__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
+    result = CallTarget(wasmMem: importcN, retType: retType, sigType: sigType)
   elif p.rawSyscalls and importcN.len > 0 and lookupSyscall(importcN, p.freebsd).found:
     let (_, x64Nr, a64Nr) = lookupSyscall(importcN, p.freebsd)
     result = CallTarget(asmName: p.lengSym(syprocAsmName(importcN, s.module)), extern: false,
                         syscall: true, sysNr: x64Nr, sysNrA64: a64Nr,
+                        retType: retType, sigType: sigType)
+  elif (p.embedded or p.freestanding) and importcN in ["memcpy", "memmove", "memset", "memcmp"]:
+    # The `collect` twin (see the classification comment there): a foreign
+    # mem* on an embedded target is lowered inline by the caller's emitCall,
+    # under its own qualified name, never as an extern.
+    result = CallTarget(asmName: sym, extern: false, extName: importcN,
                         retType: retType, sigType: sigType)
   elif importcN.len > 0:
     # A genuine libc extern (the foreign module records it in its own externOrder
@@ -1316,6 +1324,7 @@ proc foreignCallTarget*(p: var Program; sym: SymId): CallTarget =
     result = CallTarget(asmName: asmN, extern: true, retFloat: retFloat,
                         isVarargs: fixed >= 0, fixedParams: fixed,
                         retType: retType, sigType: sigType,
+                        extName: (if p.darwin: "_" & importcN else: importcN),
                         missingImportLib: missingImportLib(p, importcN, dllN))
   else:
     result = CallTarget(asmName: sym, extern: false, retFloat: retFloat,

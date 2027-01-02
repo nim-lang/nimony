@@ -714,20 +714,15 @@ proc emitIntrinsicOps*(g: var CodeGen; op: IntrinsicOp; argBits: int;
   ## already seeded `dst` from operand 0 and passes `src0 == dst`.
   let bits = if argBits in [8, 16, 32]: 32 else: 64
   case op
-  of BsfOp, CtzOp:
+  of BsfOp:
     # count-trailing-zeros == index of the least-significant set bit. `src == 0` is
     # undefined (the row says so); nimony's callers guard the zero case.
     g.ab.tree BsfX64: (g.emReg dst; g.emReg src0)
   of BsrOp:
     g.ab.tree BsrX64: (g.emReg dst; g.emReg src0)
-  of ClzOp:
-    # `__builtin_clz` counts leading zeros; BSR yields the index of the HIGHEST set
-    # bit, and `clz == (W-1) - bsr`, which for a power-of-two W is `bsr xor (W-1)`.
-    g.ab.tree BsrX64: (g.emReg dst; g.emReg src0)
-    g.ab.tree XorX64: (g.emReg dst; g.ab.intLit(bits - 1))
-  of PopcntOp, PopcountOp:
+  of PopcntOp:
     g.ab.tree PopcntX64: (g.emReg dst; g.emReg src0; g.ab.intLit bits)
-  of BswapPinnedOp, BswapOp:
+  of BswapPinnedOp:
     # x86 BSWAP r16 is undefined, so a 16-bit swap is a 32-bit BSWAP whose two low
     # bytes end up in bits 16..31 — shift them back down.
     if argBits == 16:

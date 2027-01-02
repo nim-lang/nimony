@@ -949,208 +949,6 @@ proc emitPopcountNeon(g: var CodeGen; dst, src: Reg; bits: int; f: FReg) =
     g.emFReg(f, 64)
   g.fmovToGpr(dst, f, bits)
 
-proc emitClz32Sw(g: var CodeGen; dst, scratch, mask: Reg) =
-  ## `dst = clz32(dst)` without Zbb. Smear every bit below the highest set bit
-  ## down to bit 0, invert the word, and count the zeroes that are now ones.
-  ## `x == 0` is undefined in the C builtin and yields 32 here.
-  for shift in [1, 2, 4, 8, 16]:
-    g.binImm3(LsrA64, scratch, dst, shift)
-    g.binReg3(OrrA64, dst, dst, scratch)
-  g.binImm(EorA64, dst, -1)
-  g.emitPopcountSw(dst, scratch, mask, 32)
-
-proc emitClzBuiltin(g: var CodeGen; argCurs: seq[Cursor]; bits: int) =
-  ## `__builtin_clz`/`__builtin_clzll`, a call-like leaf. AArch64 and Cortex-M
-  ## have `clz` directly. RV32 uses it under Zbb and a SWAR fallback on the
-  ## baseline, where the instruction does not exist.
-  let sw = g.md.arch == Rv32 and ceZbb notin g.md.extensions
-  let arg = g.md.intArgRegs[0]
-  let argSym = if argCurs[0].kind == Symbol: argCurs[0].symId else: NoSymId
-  if bits == 64 and wordBits() == 32:
-    # A 64-bit operand is two words. If the high word is nonzero its CLZ is the
-    # answer; otherwise the low word's CLZ is the remaining part. This is a
-    # branch diamond, not a conditional select: Zicond is not baseline RV32.
-    let high = g.md.intArgRegs[1]
-    let scratch = g.md.intArgRegs[2]
-    let mask = g.md.intArgRegs[3]
-    let wide = g.wideValueSlot(argCurs[0])
-    g.releaseArgDest(arg, argSym)
-    g.releaseStaleName(high)
-    g.releaseStaleName(scratch)
-    g.releaseStaleName(mask)
-    g.wideLoad(arg, wide, 0)
-    g.wideLoad(high, wide, 1)
-    g.releaseStaleName(arg)
-    g.releaseStaleName(high)
-    let lHighZero = g.freshLabel()
-    let lDone = g.freshLabel()
-    g.ab.tree CmpA64: (g.emReg high; g.ab.intLit 0)
-    g.emBr(BeqA64, lHighZero)
-    if sw:
-      g.emitClz32Sw(high, scratch, mask)
-      g.movReg(arg, high)
-    else:
-      g.ab.tree ClzA64: (g.emReg arg; g.emReg high; g.ab.intLit 32)
-    g.emBr(BA64, lDone)
-    g.emLab(lHighZero)
-    if sw:
-      g.emitClz32Sw(arg, scratch, mask)
-    else:
-      g.ab.tree ClzA64: (g.emReg arg; g.emReg arg; g.ab.intLit 32)
-    g.binImm(AddA64, arg, 32)
-    g.emLab(lDone)
-  else:
-    let scratch = g.md.intArgRegs[1]
-    let mask = g.md.intArgRegs[2]
-    g.releaseArgDest(arg, argSym)
-    var aD = regLoc(arg, ScalarSlot)
-    g.emitValue(argCurs[0], aD)
-    if aD.kind != InReg or aD.r != arg:
-      g.place(aD, arg)
-    g.unbindTemp(arg)
-    g.releaseStaleName(arg)
-    if sw:
-      g.releaseStaleName(scratch)
-      g.releaseStaleName(mask)
-      g.emitClz32Sw(arg, scratch, mask)
-    else:
-      g.ab.tree ClzA64: (g.emReg arg; g.emReg arg; g.ab.intLit bits)
-  if g.md.intRetReg != arg:
-    g.movReg(g.md.intRetReg, arg)
-
-proc emitCtz32(g: var CodeGen; dst, scratch, mask: Reg) =
-  ## `dst = ctz(dst)` for a 32-bit operand. AArch64 and Cortex-M have
-  ## `rbit` + `clz` directly. RV32 has `clz` only under Zbb, so isolate the
-  ## lowest set bit and subtract its leading-zero count from 31: that is the
-  ## number of trailing zeroes. The baseline reuses `emitClz32Sw`.
-  if g.md.arch == Rv32:
-    g.movReg(scratch, dst)
-    g.emNeg(scratch)
-    g.binReg3(AndA64, dst, dst, scratch)
-    if ceZbb in g.md.extensions:
-      g.ab.tree ClzA64: (g.emReg dst; g.emReg dst; g.ab.intLit 32)
-    else:
-      g.emitClz32Sw(dst, scratch, mask)
-    g.binImm(EorA64, dst, 31)
-  else:
-    g.ab.tree RbitA64: (g.emReg dst; g.emReg dst; g.ab.intLit 32)
-    g.ab.tree ClzA64: (g.emReg dst; g.emReg dst; g.ab.intLit 32)
-
-proc emitCtzBuiltin(g: var CodeGen; argCurs: seq[Cursor]; bits: int) =
-  ## `__builtin_ctz`/`__builtin_ctzll`, a call-like leaf. AArch64 and Cortex-M
-  ## use `rbit` + `clz`; RV32 uses the clz-based identity in `emitCtz32`.
-  let arg = g.md.intArgRegs[0]
-  let argSym = if argCurs[0].kind == Symbol: argCurs[0].symId else: NoSymId
-  if bits == 64 and wordBits() == 32:
-    # A 64-bit operand is two words. If the low word is nonzero its CTZ is the
-    # answer; otherwise the high word's CTZ plus 32 is. A branch diamond, not a
-    # conditional select: Zicond is not baseline RV32.
-    let high = g.md.intArgRegs[1]
-    let scratch = g.md.intArgRegs[2]
-    let mask = g.md.intArgRegs[3]
-    let wide = g.wideValueSlot(argCurs[0])
-    g.releaseArgDest(arg, argSym)
-    g.releaseStaleName(high)
-    g.releaseStaleName(scratch)
-    g.releaseStaleName(mask)
-    g.wideLoad(arg, wide, 0)
-    g.wideLoad(high, wide, 1)
-    g.releaseStaleName(arg)
-    g.releaseStaleName(high)
-    let lHigh = g.freshLabel()
-    let lDone = g.freshLabel()
-    g.ab.tree CmpA64: (g.emReg arg; g.ab.intLit 0)
-    g.emBr(BeqA64, lHigh)
-    g.emitCtz32(arg, scratch, mask)
-    g.emBr(BA64, lDone)
-    g.emLab(lHigh)
-    g.emitCtz32(high, scratch, mask)
-    g.movReg(arg, high)
-    g.binImm(AddA64, arg, 32)
-    g.emLab(lDone)
-  else:
-    let scratch = g.md.intArgRegs[1]
-    let mask = g.md.intArgRegs[2]
-    g.releaseArgDest(arg, argSym)
-    var aD = regLoc(arg, ScalarSlot)
-    g.emitValue(argCurs[0], aD)
-    if aD.kind != InReg or aD.r != arg:
-      g.place(aD, arg)
-    g.unbindTemp(arg)
-    g.releaseStaleName(arg)
-    if g.md.arch == Rv32:
-      g.releaseStaleName(scratch)
-      g.releaseStaleName(mask)
-      g.emitCtz32(arg, scratch, mask)
-    else:
-      g.ab.tree RbitA64: (g.emReg arg; g.emReg arg; g.ab.intLit bits)
-      g.ab.tree ClzA64: (g.emReg arg; g.emReg arg; g.ab.intLit bits)
-  if g.md.intRetReg != arg:
-    g.movReg(g.md.intRetReg, arg)
-
-proc emitBitBuiltin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string) =
-  ## A GCC bit builtin lowered inline. Popcount is the path nimony's stdlib
-  ## reaches (`countBits32`/`countBits64` in `countbits_impl`); clz and ctz are
-  ## here for C-builtin compatibility. The argument is placed in the normal
-  ## integer-argument register and the result left in `intRetReg`.
-  let bits =
-    case builtin
-    of "__builtin_popcount", "__builtin_clz", "__builtin_ctz": 32
-    of "__builtin_popcountll", "__builtin_clzll", "__builtin_ctzll": 64
-    else: raiseAssert "arkham a64n: bit builtin not yet implemented: " & builtin
-  if builtin in ["__builtin_clz", "__builtin_clzll"]:
-    g.emitClzBuiltin(argCurs, bits)
-    return
-  if builtin in ["__builtin_ctz", "__builtin_ctzll"]:
-    g.emitCtzBuiltin(argCurs, bits)
-    return
-  let arg = g.md.intArgRegs[0]
-  let scratch = g.md.intArgRegs[1]
-  let mask = g.md.intArgRegs[2]
-  let argSym = if argCurs[0].kind == Symbol: argCurs[0].symId else: NoSymId
-  let useZbb = g.md.arch == Rv32 and ceZbb in g.md.extensions
-  if bits == 64 and wordBits() == 32:
-    # A 64-bit argument lives in two words on a 32-bit target. Materialize it
-    # once, count each half, and add the two counts. `arg` is the low word and
-    # the final result; the other argument registers serve as the high word
-    # and the SWAR scratch. The caller's argument registers are unused here:
-    # this is the whole call, and Leng calls are flat.
-    let high = scratch
-    let swar = g.md.intArgRegs[3]
-    let wide = g.wideValueSlot(argCurs[0])
-    g.releaseArgDest(arg, argSym)
-    g.releaseStaleName(high)
-    g.releaseStaleName(mask)
-    g.releaseStaleName(swar)
-    g.wideLoad(arg, wide, 0)
-    g.wideLoad(high, wide, 1)
-    g.releaseStaleName(arg)                # the count is raw from here on
-    if useZbb:
-      g.ab.tree CpopRv: (g.emReg(arg); g.emReg(arg))
-      g.ab.tree CpopRv: (g.emReg(high); g.emReg(high))
-    else:
-      g.emitPopcountSw(arg, mask, swar, 32)
-      g.emitPopcountSw(high, mask, swar, 32)
-    g.binReg3(AddA64, arg, arg, high)
-  else:
-    g.releaseArgDest(arg, argSym)
-    var aD = regLoc(arg, ScalarSlot)
-    g.emitValue(argCurs[0], aD)
-    if aD.kind != InReg or aD.r != arg:
-      g.place(aD, arg)
-    g.unbindTemp(arg)
-    g.releaseStaleName(arg)                # the count is raw from here on
-    g.releaseStaleName(scratch)
-    g.releaseStaleName(mask)
-    if g.md.arch == A64:
-      g.emitPopcountNeon(arg, arg, bits, g.md.floatArgRegs[0])
-    elif useZbb:
-      g.ab.tree CpopRv: (g.emReg(arg); g.emReg(arg))
-    else:
-      g.emitPopcountSw(arg, scratch, mask, bits)
-  if g.md.intRetReg != arg:
-    g.movReg(g.md.intRetReg, arg)
-
 # ── Cortex-M atomics: LDREX/STREX, and the barrier is a separate instruction ──
 # ARMv7-M has the exclusive pair and NOTHING else: no acquire/release form of a
 # load or a store (that is ARMv8-M), and no 64-bit exclusive pair at all. So an
@@ -3772,8 +3570,7 @@ proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locatio
   let countArg = memRowCountArg(ops, op)
   let present = not cursorIsNil(countArg)
   if present and not isConstCount(countArg):
-    # A runtime count: the inline loop a call to the importc'd C function of that
-    # name gets (the `memIntrin` arm of `emitCall`) — the analyser records it as a
+    # A runtime count: the inline loop below — the analyser records it as a
     # call point for that reason.
     g.killAllMirrors()
     var lits = createTokenBuf(4, sharedPool = c.pool, sharedTags = c.tags)
@@ -4074,17 +3871,6 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
       else:
         g.callTarget[fsym] = foreignCallTarget(g.prog, fsym)
     tgt = g.callTarget.getOrQuit(fsym)
-    if tgt.memIntrin.len > 0:
-      g.emitMemIntrin(argCurs, tgt.memIntrin)    # (fused arg emission inside)
-      if not (dest.kind == InReg and not dest.isTemp):
-        dest = regLoc(g.md.intRetReg, ScalarSlot, isTemp = true)
-      elif dest.r != g.md.intRetReg:
-        g.movReg(dest.r, g.md.intRetReg)
-      return
-    if tgt.bitBuiltin.len > 0:
-      g.emitBitBuiltin(argCurs, tgt.bitBuiltin)
-      g.settleResultReg(dest, g.md.intRetReg)
-      return
   let hasResult = not retIsVoid(tgt.retType)
   let resSlot = if hasResult: slotOf(g.prog, tgt.retType) else: ScalarSlot
   let resultIsFloat = hasResult and resSlot.kind == AFloat
@@ -4105,8 +3891,7 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
   # the prologue it builds is not the one `(popframe)` knows how to walk back.
   var doTail = tail and TailCall in g.md.caps and
                not indirect and not tgt.extern and not tgt.syscall and
-               not tgt.indirect and not resultByRef and
-               tgt.memIntrin.len == 0 and tgt.bitBuiltin.len == 0
+               not tgt.indirect and not resultByRef
   # AAPCS64 passes a composite LARGER than `aggrByRefThreshold` indirectly: the
   # caller allocates the copy in its OWN frame and hands the callee a pointer to
   # it. `(popframe)` gives that frame back before the branch, and the callee's
@@ -4135,6 +3920,21 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
   # the sound half and gates the void statement-call rewrite in `stmt.nim`, but
   # the `(ret (call …))` encoding reaches here without it.
   if doTail and g.tailCallLeaksFrame(argCurs): doTail = false
+  # A C mem* builtin on a freestanding target has no libc to call and no
+  # `(extproc …)` emission to call through (the risc driver declares externs
+  # only on the hosted drivers): lower it inline, as the classification this
+  # replaced (`memIntrin`) did on every target. Hosted targets keep the PLT
+  # call. Dispatch is by `extName`, the classification PR2 left standing.
+  if Freestanding in g.md.caps and not indirect:
+    let extN = (if tgt.extName.startsWith("_"): tgt.extName[1..^1]
+                else: tgt.extName)
+    if extN in ["memcpy", "memmove", "memset", "memcmp"]:
+      g.emitMemIntrin(argCurs, extN)    # (fused arg emission inside)
+      if not (dest.kind == InReg and not dest.isTemp):
+        dest = regLoc(g.md.intRetReg, ScalarSlot, isTemp = true)
+      elif dest.r != g.md.intRetReg:
+        g.movReg(dest.r, g.md.intRetReg)
+      return
   var heldArgs: seq[Location] = @[]
 
   proc settleCallResult(g: var CodeGen; dest: var Location) {.closure.} =
@@ -4971,42 +4771,6 @@ proc emitFloatInstr(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locati
     else: FsqrtA64
   g.ab.tree tag: (g.emFReg(dest.f, bits); g.emFReg(dest.f, bits))
 
-proc emitWidePopcount(g: var CodeGen; c: Cursor; arg: Cursor;
-                      dest: var Location) =
-  ## `Popcount` of a 64-bit operand on a 32-bit target. The value is two words
-  ## in memory, so the wide lowering's own scratch pool supplies the high word
-  ## and the SWAR scratch; the result is still one `int32` in a register.
-  case dest.kind
-  of NeedsReg, RegOrImm: dest = g.takeInstrReg(dest.typ, false)
-  of Undef: dest = g.takeInstrReg(ScalarSlot, false)
-  of InReg: discard
-  else:
-    lengError c, "`Popcount` cannot produce directly into " & $dest.kind,
-              lengInfo(c)
-  let res = dest
-  let sealedHere = res.kind == InReg and not res.isTemp and
-                   not g.plan.isSealed(res.r)
-  if sealedHere: g.plan.seal {res.r}
-  let wide = g.wideValueSlot(arg)
-  if sealedHere: g.plan.unseal {res.r}
-  if res.isTemp and not g.rb.isBoundTemp(res.r):
-    g.bindTemp(res.r, res.typ)
-  let scratch = g.takeWideRegs(3, "a 64-bit popcount")
-  let high = scratch[0]
-  let s1 = scratch[1]
-  let s2 = scratch[2]
-  g.wideLoad(res.r, wide, 0)
-  g.wideLoad(high, wide, 1)
-  if g.md.arch == Rv32 and ceZbb in g.md.extensions:
-    g.ab.tree CpopRv: (g.emReg res.r; g.emReg res.r)
-    g.ab.tree CpopRv: (g.emReg high; g.emReg high)
-  else:
-    g.emitPopcountSw(res.r, s1, s2, 32)
-    g.emitPopcountSw(high, s1, s2, 32)
-  g.binReg3(AddA64, res.r, res.r, high)
-  g.dropWideRegs(scratch)
-  dest = res
-
 proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED a64 `(instr SYM X*)`: operand placement inline (pool → survivor,
   ## never a bridge — the atomics own x14/x15/x16); resolved operand Locations
@@ -5121,9 +4885,6 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
       raiseAssert "arkham arm: no lowering for the nullary intrinsic `" &
                   IntrinsicNames[tgt.op] & "`"
     dest = Location(kind: Undef)
-    return
-  if tgt.op == PopcountOp and wordBits() == 32 and tgt.argBits == 64:
-    g.emitWidePopcount(c, argCurs[0], dest)
     return
   # Resolve the result FIRST and seal it, so an operand pick cannot land on it.
   var res = Location(kind: Undef)
@@ -5268,36 +5029,23 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   else: g.place(a0, res.r)
   let bits = if tgt.argBits in [8, 16, 32]: 32 else: 64
   case tgt.op
-  of ClzPinnedOp, ClzOp:
-    if g.md.arch == Rv32 and bits == 64:
-      lengError c, "`clz` on RV32 is 32-bit only; guard the call with a " &
-                "`when`", lengInfo(c)
+  of ClzPinnedOp:
+    if g.md.arch in {Rv32, ThumbM} and bits == 64:
+      lengError c, "`clz` on " & g.md.targetName &
+                " is 32-bit only; guard the call with a `when`", lengInfo(c)
     g.ab.tree ClzA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
-  of PopcountOp:
-    if g.md.arch == Rv32 and ceZbb in g.md.extensions:
-      g.ab.tree CpopRv: (g.emReg res.r; g.emReg src)
-    elif g.md.arch == A64 and
-         not g.rb.isBoundFTmp(g.md.floatBridgeReg):
-      g.emitPopcountNeon(res.r, src, bits, g.md.floatBridgeReg)
-    else:
-      # The float bridge is busy (or this is a 32-bit target): use the same
-      # SWAR expansion as the C builtin, with scratch from the wide pool.
-      let scratch = g.takeWideRegs(2, "a popcount")
-      if res.r != src: g.movReg(res.r, src)
-      g.emitPopcountSw(res.r, scratch[0], scratch[1],
-                       (if g.md.arch == A64: bits else: 32))
-      g.dropWideRegs(scratch)
   of RbitOp:
     g.ab.tree RbitA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
-  of CtzOp:
-    g.ab.tree RbitA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
-    g.ab.tree ClzA64: (g.emReg res.r; g.emReg res.r; g.ab.intLit bits)
-  of RevOp, BswapOp:
-    if g.md.arch == Rv32:
-      # Pinned `rev` only (`Bswap` doesn't claim RV32); guard refused it sans Zbb.
+  of CtzPinnedOp:
+    g.ab.tree CtzRv: (g.emReg res.r; g.emReg src)
+  of CpopOp:
+    g.ab.tree CpopRv: (g.emReg res.r; g.emReg src)
+  of RevOp:
+    if g.md.arch in {Rv32, ThumbM}:
+      # The `exts` guard above refused `rev` on RV32 without Zbb.
       if bits == 64:
-        lengError c, "`rev` on RV32 is 32-bit only; guard the call with a " &
-                  "`when`", lengInfo(c)
+        lengError c, "`rev` on " & g.md.targetName &
+                  " is 32-bit only; guard the call with a `when`", lengInfo(c)
       g.ab.tree RevRv: (g.emReg res.r; g.emReg src; g.ab.intLit 32)
     else:
       g.ab.tree RevA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)

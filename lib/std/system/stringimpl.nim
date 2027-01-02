@@ -764,13 +764,9 @@ func substr*(s: string; first = 0): string =
 
 # ---- SWAR / comparison helpers ----
 
-func bswap64(x: uint64): uint64 {.intrinsic: "Bswap", noSideEffect.}
-func ctz64(x: uint64): int32    {.intrinsic: "Ctz", noSideEffect.}
-func clz64(x: uint64): int32    {.intrinsic: "Clz", noSideEffect.}
-
-func bswap(x: uint): uint {.inline.} = uint(bswap64(uint64(x)))
-func ctzImpl(x: uint): int {.inline.} = int(ctz64(uint64(x)))
-func clzImpl(x: uint): int {.inline.} = int(clz64(uint64(x)))
+func bswap(x: uint): uint {.inline.} = uint(bitBswap64(uint64(x)))
+func ctzImpl(x: uint): int {.inline.} = int(bitCtz64(uint64(x)))
+func clzImpl(x: uint): int {.inline.} = int(bitClz64(uint64(x)))
 
 ## swarKey: value whose integer ordering equals lexicographic char order.
 ## LE: shift out slen (LSB), bswap → char[0] at MSB.

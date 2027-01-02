@@ -2459,28 +2459,6 @@ proc genInstr(g: var WebGen; c: Cursor; wantValue: bool) =
         g.outp.lit FalseLit
       g.outp.closeTag                            # Cond
       g.outp.closeTag                            # Seq
-    of CtzOp, ClzOp, PopcountOp:
-      # The portable bit rows: the count, moved to the declared return width.
-      # `litWidth` is the suffix-aware width: getType on a `suf` literal
-      # reports the inner literal's natural type and would pick the 32-bit
-      # count for a `(suf … "i64")` operand.
-      let big = widthBits(litWidth(g, t)) >= 64
-      let rw = widthOf(scalOf(g, lengType(g, c)))
-      if rw != wI32:
-        g.outp.openTree Cvt
-        g.outp.width wI32
-        g.outp.width rw
-      g.outp.openTree(case it.op
-                      of CtzOp: Ctz
-                      of ClzOp: Clz
-                      else: Popcnt)
-      let ow = if big: wU64 else: wU32
-      g.outp.width ow
-      g.genExprCoerced(t, ow)
-      skip t
-      while t.hasMore: skip t                    # a trailing operand, drained
-      g.outp.closeTag
-      if rw != wI32: g.outp.closeTag
     of CpuRelaxOp:
       # A spin-wait hint: a single-threaded target has nobody to wait for.
       while t.hasMore: skip t
@@ -2933,6 +2911,9 @@ proc genCallFrom(g: var WebGen; t: var Cursor; wantValue: bool) =
   else:
     skip t                                   # a tree callee: PAST the subtree,
                                              # `inc` would step into it
+  let extName = if known and ct.asmName != NoTypeSym:
+                  g.prog.cNameOfAsmName(ct.asmName)
+                else: ""
   if known and ct.syscall:
     # The syscall's C name is encoded in the target's asmName as
     # `` <c>`sys.0.<mod> `` (arkham #165 put the role in the identifier);
@@ -2940,37 +2921,26 @@ proc genCallFrom(g: var WebGen; t: var Cursor; wantValue: bool) =
     var base = g.spell(nm)
     if ct.asmName != NoTypeSym: base = g.prog.cNameOfAsmName(ct.asmName)
     genSyscall(g, base, target, t, wantValue)
-  elif known and ct.memIntrin.len > 0:
-    genMemIntrin(g, ct.memIntrin, t, wantValue)
-  elif known and ct.bitBuiltin.len > 0:
-    # The GCC bit builtins are the `instr` bit rows spelled as calls, and the
-    # page pair is the linear memory's own size/grow. GCC returns `int`, so the
-    # count IS the canonical result. Anything else is refused by name.
-    case ct.bitBuiltin
-    of "__builtin_ctz", "__builtin_clz", "__builtin_popcount",
-       "__builtin_ctzll", "__builtin_clzll", "__builtin_popcountll":
-      let ll = ct.bitBuiltin.endsWith("ll")
-      g.outp.openTree(case ct.bitBuiltin
-                      of "__builtin_ctz", "__builtin_ctzll": Ctz
-                      of "__builtin_clz", "__builtin_clzll": Clz
-                      else: Popcnt)
-      let ow = if ll: wU64 else: wU32
-      g.outp.width ow
-      g.genExprCoerced(t, ow)
-      skip t
-      while t.hasMore: skip t
-      g.outp.closeTag
-    of "__builtin_wasm_memory_size":
+  elif known and ct.wasmMem.len > 0:
+    # The wasm memory builtins are not bit operations, so the frontend's
+    # wrapper rewriting leaves them as calls: lowered inline to the page pair.
+    if ct.wasmMem == "__builtin_wasm_memory_size":
       g.outp.lit MemSize
       while t.hasMore: skip t                # zero args, drain defensively
-    of "__builtin_wasm_memory_grow":
+    else:
       g.outp.openTree MemGrow
       g.genExprCoerced(t, wI32)
       skip t
       while t.hasMore: skip t
       g.outp.closeTag
-    else:
-      err g, "bit builtin `" & ct.bitBuiltin & "` has no web lowering"
+  elif known and extName in ["memcpy", "memmove", "memset", "memcmp"]:
+    genMemIntrin(g, extName, t, wantValue)
+  elif known and extName in ["__builtin_ctz", "__builtin_clz", "__builtin_popcount",
+                              "__builtin_ctzll", "__builtin_clzll", "__builtin_popcountll"]:
+    # Nim programs never arrive here: the frontend forwards these decls to
+    # the `system/countbits_impl` wrappers. Hand-written Leng naming one is
+    # refused by name rather than linked against a symbol that is not there.
+    err g, "bit builtin `" & extName & "` has no web lowering"
   elif indirect:
     genIndirectCall(g, target, t)
   else:
