@@ -2255,6 +2255,130 @@ template hloadOf(g: var WebGen; w: WidthCode; name: SymId) =
     g.outp.width w
     g.outp.symUse name
 
+proc genAtomicCall(g: var WebGen; name: string; t: var Cursor; wantValue: bool) =
+  ## An `__atomic_*_n` call from `system/atomintrin`'s C branch. Both web
+  ## targets are single-threaded, so every form collapses to plain memory
+  ## ops and the memorder operands are dropped — the same collapse the
+  ## `(instr …)` atomic rows got before they were deleted.
+  if name == "__atomic_thread_fence":
+    while t.hasMore: skip t
+    if wantValue: g.outp.numLit 0
+    return
+  var pt = lengType(g, t)
+  let elemT = innerType(g.prog, resolveType(g.prog, pt))
+  let w = widthOf(scalOf(g, elemT))
+  case name
+  of "__atomic_load_n":
+    g.outp.tree HLoad:
+      g.outp.width w
+      g.genExprCoerced(t, wU32)                # the pointer
+      skip t
+      while t.hasMore: skip t                  # memorder
+  of "__atomic_store_n":
+    if wantValue: err g, "atomic store has no value"
+    g.outp.tree HStore:
+      g.outp.width w
+      g.genExprCoerced(t, wU32)                # pointer
+      skip t
+      g.genExprCoerced(t, w)                   # value
+      skip t
+    while t.hasMore: skip t                    # memorder
+  of "__atomic_exchange_n":
+    # (ptr, val, order) → the old value. A single-threaded swap.
+    let pv = newTemp(g, wU32)
+    let vv = newTemp(g, w)
+    let ov = newTemp(g, w)
+    g.outp.openTree Seq
+    g.setLocal pv:
+      g.genExprCoerced(t, wU32)                # pointer
+      skip t
+    g.setLocal vv:
+      g.genExprCoerced(t, w)                   # value
+      skip t
+    while t.hasMore: skip t                    # memorder
+    g.setLocal ov:
+      g.hloadOf(w, pv)
+    g.outp.tree HStore:
+      g.outp.width w
+      g.outp.symUse pv
+      g.outp.symUse vv
+    if wantValue: g.outp.symUse ov
+    g.outp.closeTag
+  of "__atomic_fetch_add", "__atomic_fetch_sub", "__atomic_fetch_and",
+     "__atomic_fetch_or", "__atomic_fetch_xor":
+    # Returns the OLD value: load, op, store.
+    let op = case name
+             of "__atomic_fetch_add": Add
+             of "__atomic_fetch_sub": Sub
+             of "__atomic_fetch_and": And
+             of "__atomic_fetch_or": Or
+             else: Xor
+    let pv = newTemp(g, wU32)
+    let dv = newTemp(g, w)
+    let ov = newTemp(g, w)
+    g.outp.openTree Seq
+    g.setLocal pv:
+      g.genExprCoerced(t, wU32)                # pointer
+      skip t
+    g.setLocal dv:
+      g.genExprCoerced(t, w)                   # operand
+      skip t
+    while t.hasMore: skip t                    # memorder
+    g.setLocal ov:
+      g.hloadOf(w, pv)
+    g.outp.tree HStore:
+      g.outp.width w
+      g.outp.symUse pv
+      g.outp.tree op:
+        g.outp.width w
+        g.outp.symUse ov
+        g.outp.symUse dv
+    if wantValue: g.outp.symUse ov
+    g.outp.closeTag
+  of "__atomic_compare_exchange_n":
+    # (ptr, expected_ptr, desired, weak, succ_order, fail_order) → bool.
+    # Single-threaded: if *ptr == *expected { *ptr = desired; true }
+    #                  else { *expected = *ptr; false }
+    let pv = newTemp(g, wU32)
+    let ev = newTemp(g, wU32)
+    let dv = newTemp(g, w)
+    let cv = newTemp(g, w)
+    g.outp.openTree Seq
+    g.setLocal pv:
+      g.genExprCoerced(t, wU32)                # ptr
+      skip t
+    g.setLocal ev:
+      g.genExprCoerced(t, wU32)                # expected: a POINTER
+      skip t
+    g.setLocal dv:
+      g.genExprCoerced(t, w)                   # desired
+      skip t
+    while t.hasMore: skip t                    # weak + memorders
+    g.setLocal cv:
+      g.hloadOf(w, pv)
+    g.outp.openTree Cond
+    g.outp.tree Eq:
+      g.outp.width w
+      g.outp.symUse cv
+      g.hloadOf(w, ev)
+    g.outp.tree Seq:
+      g.outp.tree HStore:
+        g.outp.width w
+        g.outp.symUse pv
+        g.outp.symUse dv
+      g.outp.lit TrueLit
+    g.outp.tree Seq:
+      g.outp.tree HStore:
+        g.outp.width w
+        g.outp.symUse ev
+        g.outp.symUse cv
+      g.outp.lit FalseLit
+    g.outp.closeTag                            # Cond
+    g.outp.closeTag                            # Seq
+  else:
+    err g, "atomic builtin `" & name & "` has no web lowering"
+
+
 proc genInstr(g: var WebGen; c: Cursor; wantValue: bool) =
   ## `(instr SYM args…)` — an intrinsic/instruction application (nimony
   ## #2196/#2211), typed exactly like a call. Both web targets are
@@ -2737,6 +2861,8 @@ proc genCallFrom(g: var WebGen; t: var Cursor; wantValue: bool) =
     skip t
     while t.hasMore: skip t
     g.outp.closeTag
+  elif known and extName.startsWith("__atomic_"):
+    genAtomicCall(g, extName, t, wantValue)
   elif known and extName in ["__builtin_ctz", "__builtin_clz", "__builtin_popcount",
                               "__builtin_ctzll", "__builtin_clzll", "__builtin_popcountll"]:
     # Nim programs never arrive here: the frontend forwards these decls to
