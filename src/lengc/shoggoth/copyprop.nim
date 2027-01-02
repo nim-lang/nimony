@@ -262,7 +262,7 @@ proc pureValueDeps(c: Cursor; deps: var seq[SymId]): bool =
 
 proc isPureValueExpr(c: Cursor): bool =
   ## The purity half of `pureValueDeps`, for callers that collect no deps.
-  var deps: seq[SymId]
+  var deps: seq[SymId] = @[]
   pureValueDeps(c, deps)
 
 # ---- context --------------------------------------------------------------
