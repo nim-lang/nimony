@@ -1168,12 +1168,12 @@ const
                  widths: IntWidths, tie: -1, effects: VolWrite, uses: {}, defs: {}),
     # ── the reserved heap ──
     # `efPure`: both are constants the link fixed, so hoisting one out of a loop
-    # or folding two into one is exactly right. Cortex-M only — every other target
-    # here is hosted and gets its pages from an OS.
-    IntrinsicRow(cls: icPortable, targets: {ThumbM}, arity: 0,   # HeapStart
+    # or folding two into one is exactly right. Bare-metal targets only — every
+    # other target here is hosted and gets its pages from an OS.
+    IntrinsicRow(cls: icPortable, targets: {ThumbM, Rv32}, arity: 0,   # HeapStart
                  params: NoOps, roles: AllIn, ret: ptRawPtr,
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {ThumbM}, arity: 0,   # HeapSize
+    IntrinsicRow(cls: icPortable, targets: {ThumbM, Rv32}, arity: 0,   # HeapSize
                  params: NoOps, roles: AllIn, ret: ptUIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     # ── the region kept back from the startup code ──
