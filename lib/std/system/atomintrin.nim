@@ -44,10 +44,7 @@ when defined(nimNativeBackend):
     func stlr16(v: uint16; p: ptr uint16) {.instruction: "stlr".}
     func stlr32(v: uint32; p: ptr uint32) {.instruction: "stlr".}
     func stlr64(v: uint64; p: ptr uint64) {.instruction: "stlr".}
-    func ldaxr8(p: ptr uint8): uint8 {.instruction: "ldaxr".}
-    func ldaxr16(p: ptr uint16): uint16 {.instruction: "ldaxr".}
-    func ldaxr32(p: ptr uint32): uint32 {.instruction: "ldaxr".}
-    func ldaxr64(p: ptr uint64): uint64 {.instruction: "ldaxr".}
+    func ldaxrIns[T](p: ptr T): T {.instruction: "ldaxr".}
     func stlxr8(v: uint8; p: ptr uint8): uint8 {.instruction: "stlxr".}
     func stlxr16(v: uint16; p: ptr uint16): uint16 {.instruction: "stlxr".}
     func stlxr32(v: uint32; p: ptr uint32): uint32 {.instruction: "stlxr".}
@@ -55,9 +52,7 @@ when defined(nimNativeBackend):
     func dmbIns() {.instruction: "dmb".}
     func yieldIns() {.instruction: "yield".}
   when defined(arm):
-    func ldrex8(p: ptr uint8): uint8 {.instruction: "ldrex".}
-    func ldrex16(p: ptr uint16): uint16 {.instruction: "ldrex".}
-    func ldrex32(p: ptr uint32): uint32 {.instruction: "ldrex".}
+    func ldrexIns[T](p: ptr T): T {.instruction: "ldrex".}
     func strex8(v: uint8; p: ptr uint8): uint8 {.instruction: "strex".}
     func strex16(v: uint16; p: ptr uint16): uint16 {.instruction: "strex".}
     func strex32(v: uint32; p: ptr uint32): uint32 {.instruction: "strex".}
@@ -92,17 +87,13 @@ when defined(nimNativeBackend):
 
   func loadExcl[T](p: ptr T): T =
     when defined(arm64):
-      when sizeof(T) == 8: result = cast[T](ldaxr64(cast[ptr uint64](p)))
-      elif sizeof(T) == 4: result = cast[T](ldaxr32(cast[ptr uint32](p)))
-      elif sizeof(T) == 2: result = cast[T](ldaxr16(cast[ptr uint16](p)))
-      else: result = cast[T](ldaxr8(cast[ptr uint8](p)))
+      result = ldaxrIns(p)
     elif defined(arm):
       when sizeof(T) == 8:
         doAssert false, "64-bit atomics have no Cortex-M excl form"
         result = p[]
-      elif sizeof(T) == 4: result = cast[T](ldrex32(cast[ptr uint32](p)))
-      elif sizeof(T) == 2: result = cast[T](ldrex16(cast[ptr uint16](p)))
-      else: result = cast[T](ldrex8(cast[ptr uint8](p)))
+      else:
+        result = ldrexIns(p)
     else:
       result = p[]
 
@@ -238,7 +229,7 @@ when defined(nimNativeBackend):
         let desired = cast[T](cast[uint64](expected) - cast[uint64](val))
         if casLoop(p, expected, desired):
           return desired
-  func atomicFetchAddN*[T](p: ptr T, val: T, mem: AtomMemModel): T {.sync, inline.} =
+  func atomicFetchAddN*[T: SomeInteger](p: ptr T, val: T, mem: AtomMemModel): T {.sync, inline.} =
     discard mem
     when defined(amd64):
       var t = val
@@ -262,7 +253,7 @@ when defined(nimNativeBackend):
         var desired = cast[T](cast[uint64](old) + cast[uint64](val))
         if storeExcl(desired, p) == 0:
           return old
-  func atomicFetchSubN*[T](p: ptr T, val: T, mem: AtomMemModel): T {.sync, inline.} =
+  func atomicFetchSubN*[T: SomeInteger](p: ptr T, val: T, mem: AtomMemModel): T {.sync, inline.} =
     discard mem
     when defined(amd64):
       var t = cast[T](uint64(0) - cast[uint64](val))
