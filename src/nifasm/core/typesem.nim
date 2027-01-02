@@ -522,6 +522,8 @@ proc parseType*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
     if sym == nil or sym.kind != skType:
       error("Unknown type: " & name, n)
     readDeclaredType(ctx, sym)
+    if sym.typeState == tsReading:
+      error("type contains itself by value", n)
     result = sym.typ
     inc n
   elif n.kind == TagLit:
