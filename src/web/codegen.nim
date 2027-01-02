@@ -2459,28 +2459,6 @@ proc genInstr(g: var WebGen; c: Cursor; wantValue: bool) =
         g.outp.lit FalseLit
       g.outp.closeTag                            # Cond
       g.outp.closeTag                            # Seq
-    of CtzOp, ClzOp, PopcountOp:
-      # The portable bit rows: the count, moved to the declared return width.
-      # `litWidth` is the suffix-aware width: getType on a `suf` literal
-      # reports the inner literal's natural type and would pick the 32-bit
-      # count for a `(suf … "i64")` operand.
-      let big = widthBits(litWidth(g, t)) >= 64
-      let rw = widthOf(scalOf(g, lengType(g, c)))
-      if rw != wI32:
-        g.outp.openTree Cvt
-        g.outp.width wI32
-        g.outp.width rw
-      g.outp.openTree(case it.op
-                      of CtzOp: Ctz
-                      of ClzOp: Clz
-                      else: Popcnt)
-      let ow = if big: wU64 else: wU32
-      g.outp.width ow
-      g.genExprCoerced(t, ow)
-      skip t
-      while t.hasMore: skip t                    # a trailing operand, drained
-      g.outp.closeTag
-      if rw != wI32: g.outp.closeTag
     of CpuRelaxOp:
       # A spin-wait hint: a single-threaded target has nobody to wait for.
       while t.hasMore: skip t

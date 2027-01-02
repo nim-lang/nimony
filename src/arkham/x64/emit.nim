@@ -1552,13 +1552,12 @@ proc atomicRegClaims*(op: IntrinsicOp): set[Reg] =
 
 proc inPlaceIntrinsicX64*(op: IntrinsicOp): bool {.inline.} =
   ## Which lowerings write their destination IN PLACE is a fact about *this*
-  ## target, not about the opcode: a pinned row records it as `tie`, but a
-  ## portable row (`Bswap`) has no tie and still lands on x86's in-place BSWAP.
-  ## So the backend decides, and the caller seeds the destination with operand 0.
+  ## target: the pinned `bswap` row records its tie, but the backend still
+  ## decides, seeding the destination with operand 0.
   ## Safe for every form here: they have a single register operand (`rol`/`ror`
   ## take their count as an immediate — the row's `tie` made the allocator keep it
   ## one), so that seeding copy can clobber no other operand.
-  op in {BswapOp, BswapPinnedOp, RolOp, RorOp}
+  op in {BswapPinnedOp, RolOp, RorOp}
 
 proc emitNullaryIntrinsicX64*(g: var CodeGen; op: IntrinsicOp) =
   ## A row with no operands and no result (`isNullaryVoid`): the opcode, and
