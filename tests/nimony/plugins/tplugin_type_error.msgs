@@ -1,0 +1,1 @@
+tests/nimony/plugins/tplugin_type_error.nim(3, 16) Error: Partial expects an object type

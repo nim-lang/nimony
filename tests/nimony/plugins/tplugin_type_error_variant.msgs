@@ -1,0 +1,1 @@
+tests/nimony/plugins/tplugin_type_error_variant.nim(7, 16) Error: Partial supports plain fields only (no case or inheritance)
