@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/tenumfieldredeclared.nim(5, 13) Error: attempt to redeclare: aa
+tests/nimony/errmsgs/tenumfieldredeclared.nim(12, 1) Error: not all cases are covered; missing: {bb}
