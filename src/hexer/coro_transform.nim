@@ -894,8 +894,8 @@ proc trLocal*(c: var Context; dest: var TokenBuf; n: var Cursor) =
   else:
     var pcall = false
     var callExpr = default(Cursor)
+    let target = sub(n)
     copyInto dest, n:
-      let target = n
       takeTree dest, n # name
       takeTree dest, n # export marker
       takeTree dest, n # pragmas

@@ -613,8 +613,9 @@ proc trCall(c: var Context; dest: var TokenBuf; n: var Cursor; targetIsTuple: bo
 
 proc trLocal(c: var Context; dest: var TokenBuf; n: var Cursor) =
   let kind = n.symKind
+  let target = sub(n).symId
+  var cr = false
   copyInto dest, n:
-    let target = n.symId
     # Look ahead at the initialiser before emitting the type: a raising call
     # makes this local hold the success tuple, and the type is the next thing
     # we write down.
@@ -623,7 +624,7 @@ proc trLocal(c: var Context; dest: var TokenBuf; n: var Cursor) =
     skip val # export marker
     skip val # pragmas
     skip val # type
-    let cr = val.exprKind in CallKinds and callCanRaise(c.typeCache, val)
+    cr = val.exprKind in CallKinds and callCanRaise(c.typeCache, val)
     if cr:
       c.tupleVars.incl target
     c.typeCache.takeLocalHeader(dest, n, kind, cr)

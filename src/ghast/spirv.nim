@@ -25,6 +25,7 @@
 ## binary/text serialisation — exactly like arkham's typed asm-NIF on the CPU
 ## side.
 
+import "../lib/codeblock"
 import nifcore
 
 type
@@ -104,14 +105,14 @@ proc newSpirvModule(): TokenBuf =
 proc beginModule*(b: var TokenBuf) = b.openTag ghModule.tagId
 proc endModule*(b: var TokenBuf) = b.closeTag()
 
-template instr*(b: var TokenBuf; op: SpirvOp; body: untyped) =
+template instr*(b: var TokenBuf; op: SpirvOp; body: CodeBlock) =
   ## One result-less `(Op… <operands>)` instruction tree (OpStore, OpReturn,
   ## OpDecorate, …). Result-defining instructions use `def` instead.
   b.openTag op.tagId
   body
   b.closeTag()
 
-template def*(b: var TokenBuf; id: SymId; op: SpirvOp; body: untyped) =
+template def*(b: var TokenBuf; id: SymId; op: SpirvOp; body: CodeBlock) =
   ## A result-defining instruction: `(Def <SymbolDef id> (Op… <operands>))`.
   ## The id is bound by the `ghDef` tag — a NIF `SymbolDef` is always *bound* by
   ## a tag, never dropped into operand position — and `body` emits only `Symbol`

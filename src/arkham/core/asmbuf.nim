@@ -18,6 +18,7 @@
 ## Built as a `nifcore` `TokenBuf` (the flexible NIF API) and serialized with
 ## `toString`.
 
+import "../../lib/codeblock"
 import std / tables
 import nifcore, nifcoreparse
 import "../../nifasm/core" / [model, tagpool]
@@ -73,7 +74,7 @@ proc open*[T: enum](a: var AsmBuf; t: T) {.inline.} = a.openS($t)
 proc close*(a: var AsmBuf) {.inline.} =
   a.buf.closeTag()
 
-template tree*[T: enum](a: var AsmBuf; t: T; body: untyped) =
+template tree*[T: enum](a: var AsmBuf; t: T; body: CodeBlock) =
   ## Open a tagged node named after the enum value's spelling (`$t`), run
   ## `body` to emit its children, then close. Use with `A64Inst`/`NifasmDecl`.
   a.openS($t)
@@ -163,14 +164,14 @@ proc nilValue*(a: var AsmBuf) = a.keyword NilT
   ## (`(rebind :t (nil) …)`). nifasm reads it as a 0 immediate of the `nil`
   ## type (compatible with any pointer, never a sized integer).
 
-template objectType*(a: var AsmBuf; body: untyped) = a.tree ObjectT: body
-template unionType*(a: var AsmBuf; body: untyped) = a.tree UnionT: body
-template ptrType*(a: var AsmBuf; body: untyped) = a.tree PtrT: body
-template aptrType*(a: var AsmBuf; body: untyped) = a.tree AptrT: body
-template arrayType*(a: var AsmBuf; body: untyped) = a.tree ArrayT: body
-template flexarrayType*(a: var AsmBuf; body: untyped) = a.tree FlexarrayT: body
-template proctypeType*(a: var AsmBuf; body: untyped) = a.tree ProctypeT: body
-template fldDef*(a: var AsmBuf; name: SymId; body: untyped) =
+template objectType*(a: var AsmBuf; body: CodeBlock) = a.tree ObjectT: body
+template unionType*(a: var AsmBuf; body: CodeBlock) = a.tree UnionT: body
+template ptrType*(a: var AsmBuf; body: CodeBlock) = a.tree PtrT: body
+template aptrType*(a: var AsmBuf; body: CodeBlock) = a.tree AptrT: body
+template arrayType*(a: var AsmBuf; body: CodeBlock) = a.tree ArrayT: body
+template flexarrayType*(a: var AsmBuf; body: CodeBlock) = a.tree FlexarrayT: body
+template proctypeType*(a: var AsmBuf; body: CodeBlock) = a.tree ProctypeT: body
+template fldDef*(a: var AsmBuf; name: SymId; body: CodeBlock) =
   a.openS($FldT)
   a.symDef name
   body

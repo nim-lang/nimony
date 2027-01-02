@@ -16,6 +16,7 @@ when defined(nimony):
   {.feature: "lenientnils".}
   {.feature: "untyped".}
   import std / syncio
+import "../lib/codeblock"
 import std / [tables, sets, hashes, assertions, strutils]
 from std/os import changeFileExt, getCurrentDir, isAbsolute, absolutePath, normalizedPath, splitFile, extractFilename, parentDir, `/`
 include ".." / lib / nifprelude
@@ -1307,7 +1308,7 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
     if hasScope:
       it.n = start; skip it.n
     else: skipParRi it.n # degenerate bare-ident form; historical behavior
-  template withArgs(lo, hi: int; body: untyped) =
+  template withArgs(lo, hi: int; body: CodeBlock) =
     ## Steps into the pragma's arguments and runs `body` when there are `lo..hi`
     ## of them (a bare pragma has none); reading an absent one would run past
     ## the pragma line.

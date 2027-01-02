@@ -60,8 +60,10 @@ else:
   # same question `compileOption`. (`raiseAssert` it already has, in `system`.)
   const assertionsEnabled = compileOption("assertions")
 
+import codeblock
 import std / [assertions, hashes]
 import bitabs, lineinfos, nifroles
+export codeblock
 export nifroles  # a `{.nifWrap.}` in a template body is resolved where it expands
 export bitabs  # adapters touching pool.strings / tags need getOrIncl etc.
 export lineinfos.FileId, lineinfos.NoFile, lineinfos.isValid,
@@ -1378,7 +1380,7 @@ proc resolvedTagId*(c: Cursor): TagId =
   else:
     result = c.cursorTagId
 
-template into*(c: var Cursor; body: untyped) =
+template into*(c: var Cursor; body: CodeBlock) =
   {.nifWrap.}
   ## Enters the current `TagLit`, runs `body`, then restores the outer bounds.
   ## `body` must consume every child.
@@ -1386,7 +1388,7 @@ template into*(c: var Cursor; body: untyped) =
   body
   leaveScope(c, cursorScope)
 
-template loopInto*(c: var Cursor; body: untyped) =
+template loopInto*(c: var Cursor; body: CodeBlock) =
   {.nifWrap.}
   into c:
     while c.hasMore: body
@@ -1399,7 +1401,7 @@ func leaveScopePartial*(c: var Cursor; scope: CursorScope) =
   c.rem = scope.savedRem
   skip c
 
-template peekInto*(c: var Cursor; body: untyped) =
+template peekInto*(c: var Cursor; body: CodeBlock) =
   {.nifWrap.}
   ## Like `into`, but `body` need not consume every child — any unconsumed
   ## remainder is skipped. Use for early-out searches over a node's children
@@ -1983,7 +1985,7 @@ proc closeTag*(b: var TokenBuf) {.nifCloses.} =
   else:
     spliceJumpSuffix(b, p, count)
 
-template buildTree*(b: var TokenBuf; tag: TagId; body: untyped) =
+template buildTree*(b: var TokenBuf; tag: TagId; body: CodeBlock) =
   b.openTag tag
   body
   b.closeTag()

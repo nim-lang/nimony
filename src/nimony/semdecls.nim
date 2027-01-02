@@ -1716,15 +1716,15 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
   let atToplevel = c.currentScope.kind == ToplevelScope
   let declStart = dest.len
   dest.addParLe(it.n.cursorTagId, it.n.info)
+  var symId = SymId(0)
+  var implementedFwd = false
+  var lacksBody = false
   it.n.into:
     let beforeName = dest.len
 
-    var symId = SymId(0)
     var status = OkNew
-    var implementedFwd = false
     var fwdExported = false
     var implementsFwd = false
-    var lacksBody = false
     var nestedFwd = false
     let nameInfo = it.n.info
     let isAnon = it.n.isDotToken

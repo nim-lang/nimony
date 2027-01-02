@@ -16,6 +16,7 @@ when defined(nimony):
   # (all `include`d into this module) rely on that throughout.
   {.feature: "lenientnils".}
 
+import "../lib/codeblock"
 import std / [assertions, syncio, sets, formatfloat,
     strutils, sequtils, tables]
 from std / os import changeFileExt, splitFile, extractFilename, fileExists,
@@ -201,7 +202,7 @@ func pushExpansionFrames(c: var LLVMCode; info: NifLineInfo): int =
 func popExpansionFrames(c: var LLVMCode; n: int) {.inline.} =
   for i in 0 ..< n: discard c.currentProc.frameStack.pop()
 
-template withExpansionFrames(c: var LLVMCode; info: NifLineInfo; body: untyped) =
+template withExpansionFrames(c: var LLVMCode; info: NifLineInfo; body: CodeBlock) =
   ## Run `body` with `info`'s expansion frames active. The pop is unconditional
   ## rather than in a `finally`: the generator quits the process on error, so
   ## there is no unwinding path to protect against.

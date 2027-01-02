@@ -29,6 +29,7 @@
 ## the author *did* write begins. Library-expanded operations are still
 ## classified, but as the single idiom the author invoked.
 
+import "../lib/codeblock"
 import std / [tables, strutils, assertions, terminal, syncio]
 include ".." / lib / nifprelude
 import ".." / lib / symparser
@@ -148,7 +149,7 @@ proc hasIntentArg(n: Cursor): bool =
 # Walking user code
 # ---------------------------------------------------------------------------
 
-template eachChild(n: Cursor; body: untyped) =
+template eachChild(n: Cursor; body: CodeBlock) =
   ## Iterate the children of a tag node; `child` is bound in `body`.
   if n.isTagLit:
     var child {.inject.} = childCursor(n)

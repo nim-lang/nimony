@@ -1501,6 +1501,8 @@ proc genProcDecl(c: var LiftingCtx; sym: SymId; typ: TypeCursor) =
     copyIntoSymUse paramTreeB, paramB, c.info
 
   let procStart = c.dest.len
+  var pragmasStart = 0
+  var pragmasPos = 0
   copyIntoKind(c.dest, ProcS, c.info):
     addSymDef c.dest, sym, c.info
     c.dest.addEmpty3 c.info # export marker, pattern, generics
@@ -1538,11 +1540,11 @@ proc genProcDecl(c: var LiftingCtx; sym: SymId; typ: TypeCursor) =
       c.dest.addParRi()
       c.dest.addEmpty() # void return type
 
-    let pragmasStart = c.dest.len
+    pragmasStart = c.dest.len
     copyIntoKind c.dest, PragmasS, c.info:
       copyIntoKind c.dest, NodestroyP, c.info: discard
       copyIntoKind c.dest, LiftedP, c.info: discard
-      let pragmasPos = c.dest.len
+      pragmasPos = c.dest.len
 
     c.dest.addEmpty c.info # exc
 

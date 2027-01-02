@@ -11,7 +11,9 @@
 ## tree-of-named-nodes shape — this module is the thin adapter that exploits
 ## that overlap.
 
+import codeblock
 import nifbuilder
+export codeblock
 
 type
   HtmlOutFormat* = enum
@@ -58,7 +60,7 @@ proc emitClose*(b: var HtmlBuilder; tag: string) =
   of hofNif:
     b.nif.endTree()
 
-template emitTag*(b: var HtmlBuilder; tag: string; body: untyped) =
+template emitTag*(b: var HtmlBuilder; tag: string; body: CodeBlock) =
   ## Open `tag`, run `body` (which emits children), close `tag`.
   emitOpen(b, tag)
   body
@@ -121,7 +123,7 @@ proc emitOpenAttr*(b: var HtmlBuilder; tag: string;
       b.nif.endTree()
 
 template emitTagAttr*(b: var HtmlBuilder; tag: string;
-                      attrs: openArray[(string, string)]; body: untyped) =
+                      attrs: openArray[(string, string)]; body: CodeBlock) =
   ## Open `tag` with attributes, run body, close tag.
   emitOpenAttr(b, tag, attrs)
   body
@@ -139,7 +141,7 @@ proc emitClassClose*(b: var HtmlBuilder; cls: string) =
   else:
     emitClose(b, cls)
 
-template emitClass*(b: var HtmlBuilder; cls: string; body: untyped) =
+template emitClass*(b: var HtmlBuilder; cls: string; body: CodeBlock) =
   ## Inline classified span. HTML: `<span class="cls">body</span>`.
   ## NIF: `(cls body)` — the class name *is* the tag, since NIF has no
   ## attribute concept and a tagged subtree carries the same semantic.

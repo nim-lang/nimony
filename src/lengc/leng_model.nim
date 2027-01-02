@@ -6,6 +6,7 @@
 
 ## Parse NIF into a packed tree representation.
 
+import "../lib/codeblock"
 import std / [assertions, syncio]
 include "../lib" / nifprelude
 import ".." / models / [leng_tags, callconv_tags, tags]
@@ -275,13 +276,13 @@ template inc*(c: var Cursor; expected: LengTagKind) {.tagDispatch.} =
     "inc " & $expected & ": cursor at kind=" & $c.kind
   inc c
 
-template into*(c: var Cursor; expected: LengTagKind; body: untyped) {.tagDispatch.} =
+template into*(c: var Cursor; expected: LengTagKind; body: CodeBlock) {.tagDispatch.} =
   assert kindMatches(c, expected),
     "into " & $expected & ": cursor at kind=" & $c.kind
   into c:
     body
 
-template loopInto*(c: var Cursor; expected: LengTagKind; body: untyped) {.tagDispatch.} =
+template loopInto*(c: var Cursor; expected: LengTagKind; body: CodeBlock) {.tagDispatch.} =
   assert kindMatches(c, expected),
     "loopInto " & $expected & ": cursor at kind=" & $c.kind
   loopInto c:

@@ -619,10 +619,10 @@ proc unravelEnum(c: var SynthesizeSerializerCtx; orig: TypeCursor; param: TokenB
       skip enumDecl  # owner object type sym (or dot)
     while enumDecl.hasMore:
       let enumDeclInfo = enumDecl.info
+      let enumField = takeLocal(enumDecl, SkipFinalParRi)
+      let esym = enumField.name.symId
       c.dest.copyIntoKind OfU, enumDeclInfo:
         c.dest.copyIntoKind RangesU, enumDeclInfo:
-          let enumField = takeLocal(enumDecl, SkipFinalParRi)
-          let esym = enumField.name.symId
           c.dest.addSymUse esym, enumDeclInfo
         c.dest.copyIntoKind StmtsS, enumDeclInfo:
           genStringCall(c, "writeNifSymbol", pool.symString(esym))

@@ -2620,6 +2620,7 @@ proc buildGraphForEval*(config: NifConfig; mainNifFile: string; dependencyNifFil
   var b = nifbuilder.open(buildFile)
 
   b.addHeader()
+  let exeFile = config.nifcachePath / "main" & (when defined(windows): ".exe" else: "")
   b.withTree "stmts":
     # Command definitions (reuse existing logic)
     defineNiflerCmd(b, parserTool())
@@ -2795,7 +2796,6 @@ proc buildGraphForEval*(config: NifConfig; mainNifFile: string; dependencyNifFil
       objFiles.add(objFile)
 
     # Link all object files to create executable
-    let exeFile = config.nifcachePath / "main" & (when defined(windows): ".exe" else: "")
     b.withTree "do":
       b.addIdent "link"
       for objFile in objFiles:

@@ -11,6 +11,7 @@
 when defined(nimony):
   {.feature: "lenientnils".}
   {.feature: "untyped".}
+import "../lib/codeblock"
 import std / [tables, sets, syncio, formatfloat, assertions, strutils, hashes]
 from std/os import changeFileExt, getCurrentDir, isAbsolute, absolutePath, normalizedPath
 include ".." / lib / nifprelude
@@ -572,7 +573,7 @@ proc subsGenericProc(c: var SemContext; dest: var TokenBuf; req: InstRequest) =
     subs(c, dest, sc, decl.body)
     addFreshSyms(c, sc)
 
-template withFromInfo(req: InstRequest; body: untyped) =
+template withFromInfo(req: InstRequest; body: CodeBlock) =
   let oldLen = c.instantiatedFrom.len
   for jnfo in items(req.requestFrom):
     pushErrorContext c, jnfo
@@ -834,6 +835,7 @@ proc requestRoutineInstance*(c: var SemContext; origin: SymId;
     let decl = getProcDecl(origin)
     assert decl.typevars.substructureKind == TypevarsU, pool.symString(origin)
     var invokeStart = -1
+    var beforeRetType = 0
     buildTree signature, decl.kind, info:
       signature.addSymDef(targetSym, info)
       signature.addDotToken() # a generic instance is not exported
@@ -849,7 +851,7 @@ proc requestRoutineInstance*(c: var SemContext; origin: SymId;
       subs(c, types, sc, decl.retType)
       var typ = beginRead(types)
       semInstParams(c, signature, typ)
-      let beforeRetType = signature.len
+      beforeRetType = signature.len
       semLocalTypeImpl c, signature, typ, InReturnTypeDecl
       subs(c, signature, sc, decl.pragmas)
       subs(c, signature, sc, decl.effects)
@@ -6861,13 +6863,13 @@ proc semDconv(c: var SemContext; dest: var TokenBuf; it: var Item) =
 func whichPass(c: SemContext): PassKind =
   result = if c.phase == SemcheckSignatures: checkSignatures else: checkBody
 
-template toplevelGuard(c: var SemContext; body: untyped) =
+template toplevelGuard(c: var SemContext; body: CodeBlock) =
   if c.phase == SemcheckBodies:
     body
   else:
     dest.takeTree it.n
 
-template localSigGuard(c: var SemContext; body: untyped) =
+template localSigGuard(c: var SemContext; body: CodeBlock) =
   ## Toplevel let/var are processed in the body phase as before. In the
   ## signature phase they are still deferred (copied verbatim), but each is
   ## also recorded by name so that a later signature-phase `when` condition
@@ -6884,19 +6886,19 @@ template localSigGuard(c: var SemContext; body: untyped) =
       recordDeferredLocal(c, it.n)
     dest.takeTree it.n
 
-template procGuard(c: var SemContext; body: untyped) =
+template procGuard(c: var SemContext; body: CodeBlock) =
   if c.phase in {SemcheckSignatures, SemcheckBodies}:
     body
   else:
     dest.takeTree it.n
 
-template constGuard(c: var SemContext; body: untyped) =
+template constGuard(c: var SemContext; body: CodeBlock) =
   if c.phase in {SemcheckSignatures, SemcheckBodies}:
     body
   else:
     dest.takeTree it.n
 
-template pragmaGuard(c: var SemContext; body: untyped) =
+template pragmaGuard(c: var SemContext; body: CodeBlock) =
   if c.phase in {SemcheckSignatures, SemcheckBodies}:
     body
   else:

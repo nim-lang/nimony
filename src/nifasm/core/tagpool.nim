@@ -21,6 +21,7 @@
 ##    `genInstA64` step over it once before dispatching, and the handful of
 ##    places that consume a whole node use `intoOperands`.
 
+import "../../lib/codeblock"
 import std / assertions
 import nifcore
 import tags
@@ -66,7 +67,7 @@ proc enterNode*(n: var Cursor) {.inline.} =
   inc n
   if escaped: inc n
 
-template intoOperands*(n: var Cursor; body: untyped) =
+template intoOperands*(n: var Cursor; body: CodeBlock) =
   ## `into` over an instruction node, landing `body` on operand 0 whether or not
   ## the mnemonic needed the escape. Use it where code consumes the WHOLE node
   ## rather than walking `n` forward operand by operand — `n.into` alone would

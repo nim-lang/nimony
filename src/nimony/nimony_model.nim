@@ -4,6 +4,7 @@
 # See the file "license.txt", included in this
 # distribution, for details about the copyright.
 
+import "../lib/codeblock"
 import std / assertions
 include ".." / lib / nifprelude
 import ".." / lib / [stringviews, symparser]
@@ -187,14 +188,14 @@ template inc*(c: var Cursor; expected: NimonyTagKind) {.tagDispatch.} =
     " (stmt=" & $c.stmtKind & " expr=" & $c.exprKind & " type=" & $c.typeKind & ")"
   inc c
 
-template into*(c: var Cursor; expected: NimonyTagKind; body: untyped) {.tagDispatch.} =
+template into*(c: var Cursor; expected: NimonyTagKind; body: CodeBlock) {.tagDispatch.} =
   assert kindMatches(c, expected),
     "into " & $expected & ": cursor at kind=" & $c.kind &
     " (stmt=" & $c.stmtKind & " expr=" & $c.exprKind & " type=" & $c.typeKind & ")"
   into c:
     body
 
-template loopInto*(c: var Cursor; expected: NimonyTagKind; body: untyped) {.tagDispatch.} =
+template loopInto*(c: var Cursor; expected: NimonyTagKind; body: CodeBlock) {.tagDispatch.} =
   assert kindMatches(c, expected),
     "loopInto " & $expected & ": cursor at kind=" & $c.kind &
     " (stmt=" & $c.stmtKind & " expr=" & $c.exprKind & " type=" & $c.typeKind & ")"
@@ -261,13 +262,13 @@ proc addParLe*(dest: var TokenBuf; tag: string; info = NoLineInfo) {.inline, nif
   dest.addParLe(globalTags.registerTag(tag), info)
 
 template copyIntoKind*(dest: var TokenBuf; kind: TypeKind|SymKind|ExprKind|StmtKind|SubstructureKind|PragmaKind;
-                       info: NifLineInfo; body: untyped) =
+                       info: NifLineInfo; body: CodeBlock) =
   {.nifWrap.}
   dest.addParLe(kind, info)
   body
   dest.addParRi()
 
-template copyIntoKinds*(dest: var TokenBuf; kinds: array[2, StmtKind]; info: NifLineInfo; body: untyped) =
+template copyIntoKinds*(dest: var TokenBuf; kinds: array[2, StmtKind]; info: NifLineInfo; body: CodeBlock) =
   {.nifWrap.}
   dest.addParLe(kinds[0], info)
   dest.addParLe(kinds[1], info)
@@ -279,14 +280,14 @@ func skipParRi(n: var Cursor) =
   assert not n.hasMore, "expected ')'"
   consumeParRi n
 
-template copyInto*(dest: var TokenBuf; n: var Cursor; body: untyped) =
+template copyInto*(dest: var TokenBuf; n: var Cursor; body: CodeBlock) =
   assert n.isTagLit
   dest.addParLe(n.cursorTagId, n.info)
   n.into:
     body
   dest.addParRi()
 
-template takeInto*(dest: var TokenBuf; n: var Cursor; body: untyped) =
+template takeInto*(dest: var TokenBuf; n: var Cursor; body: CodeBlock) =
   ## Like `copyInto`, but the emitted closing `)` keeps the input close's
   ## line info — the exact behavior of the classic `takeTree`/`takeParRi`
   ## pair. Downstream sem phases read close infos (e.g. `addReturnResult`),

@@ -173,10 +173,10 @@ proc trConstRef(c: var Context; dest: var TokenBuf; n: var Cursor) =
     # temporary first:
     let argType = getType(c.typeCache, n)
     c.needsXelim = true
+    let symId = pool.symId("`constRefTemp." & $c.tmpCounter)
+    inc c.tmpCounter
     copyIntoKind dest, ExprX, info:
       copyIntoKind dest, StmtsS, info:
-        let symId = pool.symId("`constRefTemp." & $c.tmpCounter)
-        inc c.tmpCounter
         copyIntoKind dest, VarS, info:
           addSymDef dest, symId, info
           dest.addEmpty2 info # export marker, pragma

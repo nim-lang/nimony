@@ -4,6 +4,7 @@
 # See the file "license.txt", included in this
 # distribution, for details about the copyright.
 
+import "../lib/codeblock"
 import std / assertions
 include ".." / lib / nifprelude
 include ".." / lib / compat2
@@ -28,7 +29,7 @@ proc addParLe*(dest: var TokenBuf; kind: FinalIrKind; info = NoLineInfo) {.nifOp
   dest.addParLe(cast[TagId](uint32(ord(kind))), info)
 
 template copyIntoKind*(dest: var TokenBuf; kind: FinalIrKind;
-                       info: NifLineInfo; body: untyped) =
+                       info: NifLineInfo; body: CodeBlock) =
   dest.addParLe(kind, info)
   body
   dest.addParRi()

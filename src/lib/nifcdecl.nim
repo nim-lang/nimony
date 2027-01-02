@@ -21,9 +21,11 @@
 ## — but over `nifcore` cursors, keeping the enums clear of any NIF-API
 ## coupling.
 
+import codeblock
 import std / assertions
 import nifcore
 import ".." / models / [leng_tags, callconv_tags, tags]
+export codeblock
 export leng_tags, callconv_tags
 
 proc createLengTagPool*(): TagPool =
@@ -316,13 +318,13 @@ template inc*(c: var Cursor; expected: LengTagKind) {.tagDispatch.} =
     "inc " & $expected & ": cursor at kind=" & $c.kind
   inc c
 
-template into*(c: var Cursor; expected: LengTagKind; body: untyped) {.tagDispatch.} =
+template into*(c: var Cursor; expected: LengTagKind; body: CodeBlock) {.tagDispatch.} =
   assert kindMatches(c, expected),
     "into " & $expected & ": cursor at kind=" & $c.kind
   into c:
     body
 
-template loopInto*(c: var Cursor; expected: LengTagKind; body: untyped) {.tagDispatch.} =
+template loopInto*(c: var Cursor; expected: LengTagKind; body: CodeBlock) {.tagDispatch.} =
   assert kindMatches(c, expected),
     "loopInto " & $expected & ": cursor at kind=" & $c.kind
   loopInto c:

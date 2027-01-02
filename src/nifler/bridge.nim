@@ -9,6 +9,7 @@
 when defined(nifBench):
   import std / monotimes
 
+import "../lib/codeblock"
 import std / [assertions, syncio, os]
 
 import compiler / [ast, options, pathutils, renderer, lineinfos, syntaxes, llstream, idents, msgs]
@@ -102,7 +103,7 @@ proc nodeKindTranslation(k: TNodeKind): NiflerKind =
 
 template addTree(b: var Builder; tag: NiflerKind) = b.addTree $tag
 
-template withTree(b: var Builder; tag: NiflerKind; body: untyped) =
+template withTree(b: var Builder; tag: NiflerKind; body: CodeBlock) =
   b.addTree tag
   body
   b.endTree()
@@ -245,7 +246,7 @@ proc splitIdentDefName(n: PNode): IdentDefName =
 
 proc toNif*(n, parent: PNode; c: var TranslationContext; allowEmpty = false)
 
-template withDepsStream(c: var TranslationContext; body: untyped) =
+template withDepsStream(c: var TranslationContext; body: CodeBlock) =
   ## Run `body` with `c.b` pointing at the deps file instead of the parsed
   ## output, with line infos off and deps emission disabled so that nested
   ## `toNif` calls (e.g. of a `when` condition) write plain trees.
@@ -349,7 +350,7 @@ proc emitDefineConst(c: var TranslationContext; name, pragma, typ, value: PNode)
           addDefineDefault c, value
           c.b.endTree()
 
-template nestedScope(c: var TranslationContext; body: untyped) =
+template nestedScope(c: var TranslationContext; body: CodeBlock) =
   let oldNested = c.nested
   c.nested = true
   body

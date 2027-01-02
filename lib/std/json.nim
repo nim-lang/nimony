@@ -769,18 +769,18 @@ proc addValue*[T](t: var JsonTree; x: T; opts = JsonOptions()) =
   ## Appends `x`, which can be anything `toJson` accepts.
   toJson(t, x, opts)
 
-template buildArray*(t: var JsonTree; body: untyped) =
+template buildArray*(t: var JsonTree; body: void) =
   ## Appends an array of the values `body` adds.
   t.buf.buildTree JKArray.tagId:
     body
 
-template buildObject*(t: var JsonTree; body: untyped) =
+template buildObject*(t: var JsonTree; body: void) =
   ## Appends an object of the members `body` adds. A repeated key is not
   ## detected.
   t.buf.buildTree JKObject.tagId:
     body
 
-template buildMember*(t: var JsonTree; key: string; body: untyped) =
+template buildMember*(t: var JsonTree; key: string; body: void) =
   ## Appends a member to the object being built; `body` adds its value.
   t.buf.buildTree JKKv.tagId:
     t.buf.addStrLit key
