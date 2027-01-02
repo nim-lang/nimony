@@ -121,23 +121,23 @@ func bitCtz64*(x: uint64): int32 =
     if lo != 0: bitCtz32(lo)
     else: 32'i32 + bitCtz32(uint32(x shr 32))
 
-func bitPopcount32*(x: uint32): int32 =
+func bitPopcount32*(x: uint32): int =
   ## Set bits of `x`, on the native backend's fast path where there is one.
   when defined(nimNativeBackend) and defined(amd64) and defined(popcnt):
-    popcntIns(x).int32
+    popcntIns(x).int
   elif defined(nimNativeBackend) and defined(riscv32) and defined(zbb):
-    cpopIns(x).int32
+    cpopIns(x).int
   else:
-    countBitsImpl(x).int32
+    countBitsImpl(x).int
 
-func bitPopcount64*(x: uint64): int32 =
+func bitPopcount64*(x: uint64): int =
   ## Set bits of `x`, on the native backend's fast path where there is one.
   when defined(nimNativeBackend) and defined(amd64) and defined(popcnt):
-    popcntIns(x).int32
+    popcntIns(x).int
   elif defined(nimNativeBackend) and defined(riscv32) and defined(zbb):
-    (cpopIns(uint32(x)) + cpopIns(uint32(x shr 32))).int32
+    (cpopIns(uint32(x)) + cpopIns(uint32(x shr 32))).int
   else:
-    countBitsImpl(x).int32
+    countBitsImpl(x).int
 
 func bitBswap16*(x: uint16): uint16 =
   (x shl 8) or (x shr 8)
@@ -189,7 +189,7 @@ elif useICC_builtins:
 
 func countBits32*(x: uint32): int {.inline.} =
   when useNativeIntrinsic:
-    result = bitPopcount32(x).int
+    result = bitPopcount32(x)
   elif useGCC_builtins:
     result = builtin_popcount(x.cuint).int
   elif useVCC_builtins:
@@ -201,7 +201,7 @@ func countBits32*(x: uint32): int {.inline.} =
 
 func countBits64*(x: uint64): int {.inline.} =
   when useNativeIntrinsic:
-    result = bitPopcount64(x).int
+    result = bitPopcount64(x)
   elif useGCC_builtins:
     result = builtin_popcountll(x.culonglong).int
   elif useVCC_builtins:
