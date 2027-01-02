@@ -5102,9 +5102,29 @@ In the example, the two `writeLine` statements are bound to the `actions`
 parameter.
 
 
-Usually, to pass a block of code to a template, the parameter that accepts
-the block needs to be of type `untyped`. Because symbol lookups are then
-delayed until template instantiation time:
+A parameter that accepts a block of code should be of type `void`:
+
+  ```nim
+  template twice(body: void) =
+    block:
+      body
+    block:
+      body
+
+  twice:
+    echo "hi"
+  ```
+
+The block is checked where it is written, before the template is expanded. It
+cannot see what the template declares, not even with `{.inject.}`, and what the
+block declares is not visible after the call. Calls can be nested deeply at no
+extra cost.
+
+An `untyped` block is checked both where it is written and again in the
+expansion, and every nested `untyped` block repeats this, so the time it takes
+to check nested blocks grows exponentially with the nesting depth. Use `untyped`
+only for a block that has to see declarations of the template. Symbol lookups
+are then delayed until template instantiation time:
 
   ```nim  test = "nim c $1"  status = 1
   template t(body: typed) =
