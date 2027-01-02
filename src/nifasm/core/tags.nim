@@ -751,6 +751,7 @@ type
     StgiTagId
     InvlpgaTagId
     CtzTagId
+    MulhTagId
 const
   TagData*: array[TagEnum, (string, int)] = [
     ("InvalidTagId", 0),
@@ -1501,5 +1502,6 @@ const
     ("clgi", 745),
     ("stgi", 746),
     ("invlpga", 747),
-    ("ctz", 748)
+    ("ctz", 748),
+    ("mulh", 749)
   ]

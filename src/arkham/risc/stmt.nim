@@ -623,12 +623,18 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
         g.movReg(rD, rA)                                    # d := a
         g.binReg(MulA64, rD, rB)                            # d := a * b (low 64)
         if g.ovfSigned:
-          g.binReg(SmulhA64, rA, rB)                        # rA := high(a*b); `a` now dead
+          if g.md.arch == Rv32:
+            g.ab.tree MulhRv: (g.emReg rA; g.emReg rB)      # rA := high(a*b); `a` now dead
+          else:
+            g.binReg(SmulhA64, rA, rB)                      # rA := high(a*b); `a` now dead
           g.movReg(rB, rD)                                  # rB := d
           g.binImm(AsrA64, rB, wordBits() - 1)              # rB := the sign of d (expected high)
           g.binReg(EorA64, rA, rB)                          # rA := high ^ expected (0 ⟺ no ovf)
         else:
-          g.binReg(UmulhA64, rA, rB)                        # rA := high(a*b) (0 ⟺ no ovf)
+          if g.md.arch == Rv32:
+            g.ab.tree MulhuRv: (g.emReg rA; g.emReg rA; g.emReg rB)
+          else:
+            g.binReg(UmulhA64, rA, rB)                      # rA := high(a*b) (0 ⟺ no ovf)
         g.dropBridge rB
         g.ovfMode = OvfNeqZero
         g.ovfReg = rA
