@@ -53,6 +53,7 @@ proc parseParams*(n: var Cursor; scope: sink Scope; ctx: var GenContext): seq[Pa
 proc parseResult*(n: var Cursor; scope: sink Scope; ctx: var GenContext): seq[Param]
 proc parseExtprocSig*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
 proc parseSignature*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
+proc resolveTypeDecl(ctx: var GenContext; sym: Symbol; body: Cursor; scope: sink Scope)
 proc parseUnionBody*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
 proc resolveForeignSym(ctx: var GenContext; modname, fullName: string;
                         scope: sink Scope; n: Cursor): Symbol
@@ -273,6 +274,24 @@ proc allocTlsSlotX64*(ctx: var GenContext; sym: Symbol; decl: Cursor) =
     ctx.tlsInits.add (off: int64(sym.offset), val: getInt(lc.val),
                       size: asmSizeOf(sym.typ))
 
+proc resolveTypeDecl(ctx: var GenContext; sym: Symbol; body: Cursor; scope: sink Scope) =
+  ## Read the body of `sym`'s `(type …)`. `sym` is already in scope with an
+  ## empty type, so a self/mutually-recursive reference inside the body (e.g. a
+  ## proctype field whose result names this very type) finds it instead of
+  ## recursing back into here. The type is filled in place, so a reference
+  ## captured meanwhile observes the result.
+  sym.typeState = tsReading
+  var c = body
+  var parsed: Type
+  if c.kind == TagLit and c.tag == ObjectTagId:
+    parsed = parseObjectBody(c, scope, ctx)
+  elif c.kind == TagLit and c.tag == UnionTagId:
+    parsed = parseUnionBody(c, scope, ctx)
+  else:
+    parsed = parseType(c, scope, ctx)
+  sym.typ[] = parsed[]
+  sym.typeState = tsRead
+
 proc resolveForeignSym(ctx: var GenContext; modname, fullName: string; scope: sink Scope; n: Cursor): Symbol =
   ## Resolve ONE foreign declaration by following its qualified name through the
   ## shared `nifmodules` loader: `getDecl` jumps to the indexed byte offset and
@@ -294,22 +313,10 @@ proc resolveForeignSym(ctx: var GenContext; modname, fullName: string; scope: si
     inc c                                 # enter: type tag → name
     if c.kind != SymbolDef: return nil
     discard getSymDef(c)                  # advance past the name
-    # Define a placeholder BEFORE parsing the body so a self/mutually-recursive
-    # by-value reference inside it (e.g. a proctype field whose result names this
-    # very type) resolves to this symbol instead of recursing back into here. The
-    # placeholder is filled in place, so the captured reference observes the
-    # resolved type.
     result = Symbol(name: ctx.symIdOf(fullName), kind: skType, typ: Type(kind: ErrorT),
                     isForeign: true, moduleName: modname)
     ctx.rootScope.define(result)
-    var parsed: Type
-    if c.kind == TagLit and c.tag == ObjectTagId:
-      parsed = parseObjectBody(c, scope, ctx)
-    elif c.kind == TagLit and c.tag == UnionTagId:
-      parsed = parseUnionBody(c, scope, ctx)
-    else:
-      parsed = parseType(c, scope, ctx)
-    result.typ[] = parsed[]
+    resolveTypeDecl(ctx, result, c, scope)
   of ProcD:
     inc c
     if c.kind != SymbolDef: return nil
