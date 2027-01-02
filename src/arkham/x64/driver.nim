@@ -23,6 +23,7 @@ import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
 import machine as machine_x64
 import emit, value, frame, stmt, asmproc
 import "../core" / lengcheck
+import platform
 import asmproc
 
 let nrvoDisabled = existsEnv("ARKHAM_NO_NRVO")
@@ -320,7 +321,8 @@ proc genGlobal*(g: var CodeGen; nifName: SymId; decl: Cursor) =
 proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                   windows = false; crtEntry = false; freebsd = false;
                   facts: seq[string] = @[]; strict = false; efi = false;
-                  freestanding = false): string =
+                  freestanding = false;
+                  extensions: set[CpuExtension] = {}): string =
   ## Compile a parsed Leng module to x86-64 asm-NIF text — Linux/ELF by default, or
   ## Windows/PE when `windows`, which nifasm's `win_x64` target assembles to a static
   ## `.exe` whose imports bind through the import table (each extern's own
@@ -342,6 +344,7 @@ proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   ## allocation choice (see `stress.nim`).
   setTargetWord Word64             # x86-64: 8-byte pointers, 8-byte platform int
   var g = newCodeGen(buf, x64MachineA, x64RegName)   # register slots as x86 names
+  g.md.extensions = extensions
   g.ab.immAnyDest = true                      # `mov r/m, imm32` exists here
   g.ab.arch = "x64"                           # BodyLib entries this target may splice
   g.prog = collect(buf, inputPath, tags, windows = windows, crtEntry = crtEntry,

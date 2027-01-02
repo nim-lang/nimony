@@ -741,6 +741,9 @@ proc asmInstr*(g: var CodeGen; destC: Cursor; dst: Reg; c: Cursor) =
     lengError c, "`" & IntrinsicNames[tgt.op] & "` has no " &
               g.md.targetName & " lowering; an " &
               "`.assembler` proc has no fallback path", g.asmInfo
+  let missing = missingExts(g.md, row)
+  if missing != {}:
+    lengError c, missingExtsError(tgt.op, missing), g.asmInfo
   if row.isFlagRead:
     lengError c, "`" & IntrinsicNames[tgt.op] & "()` is a flag, not a value; " &
               "it can only be an `if` condition", g.asmInfo
@@ -776,6 +779,9 @@ proc asmInstr*(g: var CodeGen; destC: Cursor; dst: Reg; c: Cursor) =
               "a sequence; use it outside an `{.assembler.}` proc", g.asmInfo
   case tgt.op
   of ClzPinnedOp, ClzOp:
+    if g.md.arch == Rv32 and bits == 64:
+      lengError c, "`clz` on RV32 is 32-bit only; guard the call with a " &
+                "`when`", g.asmInfo
     g.ab.tree ClzA64: (g.emReg dst; g.emReg src; g.ab.intLit bits)
   of RbitOp:
     g.ab.tree RbitA64: (g.emReg dst; g.emReg src; g.ab.intLit bits)
@@ -787,7 +793,15 @@ proc asmInstr*(g: var CodeGen; destC: Cursor; dst: Reg; c: Cursor) =
     g.ab.tree RbitA64: (g.emReg dst; g.emReg src; g.ab.intLit bits)
     g.ab.tree ClzA64: (g.emReg dst; g.emReg dst; g.ab.intLit bits)
   of RevOp, BswapOp:
-    g.ab.tree RevA64: (g.emReg dst; g.emReg src; g.ab.intLit bits)
+    if g.md.arch == Rv32:
+      if bits == 64:
+        lengError c, "`rev` on RV32 is 32-bit only; guard the call with a " &
+                  "`when`", g.asmInfo
+      g.ab.tree RevRv: (g.emReg dst; g.emReg src; g.ab.intLit 32)
+      if tgt.argBits == 16:
+        g.binImm(LsrA64, dst, 16)
+    else:
+      g.ab.tree RevA64: (g.emReg dst; g.emReg src; g.ab.intLit bits)
   else:
     lengError c, "`" & IntrinsicNames[tgt.op] & "` has no `.assembler` lowering " &
               "on this target yet", g.asmInfo

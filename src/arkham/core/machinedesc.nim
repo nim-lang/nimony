@@ -25,6 +25,7 @@ import std / assertions
 import asmslots
 import nifcore   # `Cursor`: a `Mem` location captures the lvalue subtree to re-emit
 import platform
+import intrinsics
 
 const MaxStraightLineCopy* = 128
   ## An aggregate copy of more bytes than this is a loop (`copyAggrLoop`), not a
@@ -515,6 +516,19 @@ template dontCare*: Location =
   ## `const`) because `Location` now embeds a `Cursor`, which has no static
   ## representation — but `Undef` carries none, so this is a cheap literal.
   Location(kind: Undef)
+
+func missingExts*(md: MachineDesc; row: IntrinsicRow): set[CpuExtension] =
+  ## Extensions `row` here requires but this invocation did not assert.
+  ## A kind gates only if this CPU's row lists it (kinds are ISA-namespaced).
+  result = (row.exts * CpuInfos[md.cpu].extensions) - md.extensions
+
+func missingExtsError*(op: IntrinsicOp; missing: set[CpuExtension]): string =
+  ## "clz requires --cpuExtension:zbb".
+  var ids = ""
+  for kind in missing:
+    if ids.len > 0: ids.add ","
+    ids.add $kind
+  IntrinsicNames[op] & " requires --cpuExtension:" & ids
 
 proc needsReg*(typ: AsmSlot): Location {.inline.} =
   ## A "must be a GPR, your choice" destination: the callee resolves it to a

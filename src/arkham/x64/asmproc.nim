@@ -689,6 +689,9 @@ proc asmInstr*(g: var CodeGen; destC: Cursor; dst: Reg; c: Cursor) =
   if X64 notin row.targets:
     lengError c, "`" & IntrinsicNames[tgt.op] & "` has no x86-64 lowering; an " &
               "`.assembler` proc has no fallback path", g.asmInfo
+  let missing = missingExts(g.md, row)
+  if missing != {}:
+    lengError c, missingExtsError(tgt.op, missing), g.asmInfo
   g.asmApplyFlags(tgt.op, c)          # value rows clobber flags too (`rol`, `bsf`)
   if row.isFlagRead:
     # The rule of §6, at its one enforcement point: a flag has no register behind
