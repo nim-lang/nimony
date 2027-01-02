@@ -2,7 +2,7 @@ import std / [assertions, tables, hashes, sets, syncio]
 include ".." / lib / nifprelude
 include ".." / lib / compat2
 import hexer_context, passes
-import ".." / nimony / [nimony_model, programs, decls, typenav, builtintypes]
+import ".." / nimony / [nimony_model, programs, decls, typenav, builtintypes, typeprops]
 import ".." / finalir / finalir_model
 import duplifier, lifter, closuretypes
 
@@ -627,6 +627,13 @@ proc inlineIteratorBodyFir(e: var EContext; dest: var TokenBuf;
   else:
     takeTree(dest, c)
 
+proc markedLocation(arg: Cursor): Cursor =
+  ## The `loc` of an argument `(hderef (haddr loc))`, else nil: the loop asks
+  ## for the caller's location, not its value (`finalir.markLocationArgs`).
+  result = default(Cursor)
+  if arg.exprKind == HderefX and arg.childCursor.exprKind == HaddrX:
+    result = arg.childCursor.childCursor
+
 proc emitCoroForFir(e: var EContext; dest: var TokenBuf; forStmt: ForStmt) =
   ## A `for` over a closure iterator becomes a `corofor`. `break` and
   ## `continue` are already `jmp`s, so no block is needed.
@@ -669,7 +676,11 @@ proc emitCoroForFir(e: var EContext; dest: var TokenBuf; forStmt: ForStmt) =
   dest.addParLe(callCur.cursorTagId, callCur.info)
   callCur = sub(callCur) # drained below; the close is synthesized
   while callCur.hasMore:
-    dest.takeTree callCur
+    # a coroutine owns its parameters: a mark means nothing here
+    let marked = markedLocation(callCur)
+    if cursorIsNil(marked): dest.copyTree callCur
+    else: dest.copyTree marked
+    skip callCur
   dest.copyIntoKind HaddrX, info:
     dest.addSymUse forLoopVarSym, info
   dest.addParRi() # close iter call
@@ -691,17 +702,21 @@ proc emitCoroForFir(e: var EContext; dest: var TokenBuf; forStmt: ForStmt) =
   emitForBody(e, dest, forStmt.body, noMapping, prefix)
   dest.addParRi() # close corofor
 
-proc isLocation(n: Cursor): bool =
-  ## A variable or a path into one: something `haddr` can take.
+proc borrowsFirstArg(yieldType: Cursor): bool =
+  ## Does what the iterator yields point into its first argument?
+  result = yieldType.typeKind in {MutT, LentT}
+  if yieldType.typeKind == TupleT:
+    var t = sub(yieldType) # peek only, never left
+    while t.hasMore:
+      if getTupleFieldType(t).typeKind in {MutT, LentT}: return true
+      skip t
+
+proc canHaddr(n: Cursor): bool =
+  ## A variable or a path into one.
   var n = n
-  while true:
-    if n.kind == Symbol: return true
-    if n.kind != TagLit: return false
-    let k = n.exprKind
-    if k in {DotX, TupatX, ArratX, AtX}:
-      inc n
-    else:
-      return k in {DdotX, HderefX, DerefX, PatX}
+  while n.kind == TagLit and n.exprKind in {DotX, TupatX, ArratX, AtX}: inc n
+  result = n.kind == Symbol or
+    (n.kind == TagLit and n.exprKind in {DdotX, HderefX, DerefX, PatX})
 
 proc isSimpleLocation(n: Cursor): bool =
   ## A variable, or a field, tuple element or constant index of one, possibly
@@ -721,16 +736,14 @@ proc isSimpleLocation(n: Cursor): bool =
       skip arg
     inc n
 
-proc bindsByAddr(typ, arg: Cursor): bool =
-  ## Is the parameter of type `typ` bound to the argument `arg` as the
-  ## caller's location rather than a copy of its value? Every location is; a
-  ## `var` or `sink` parameter is already bound as it must be.
-  result = typ.typeKind notin {MutT, OutT, LentT, SinkT, TypedescT, StaticT} and
-    isLocation(arg)
-
 proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
                           iter, iterDecl: Cursor; exit: var IterExit) =
-  ## `iter` is at the callee of the iterator call.
+  ## `iter` is at the callee of the iterator call. Its arguments are evaluated
+  ## here, once, like those of any call. A bitwise copy is enough: what shares
+  ## the caller's storage stays borrowed until the loop ends
+  ## (`contracts_fir.borrowForArgs`). The exception are marked arguments, see
+  ## `markedLocation`: nothing is borrowed, so the parameter has to follow
+  ## what the loop body does to the location.
   var iter = iter
   let routine = asRoutine(iterDecl, SkipInclBody)
   var w = createTokenBuf(64)
@@ -741,33 +754,38 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
   var relationsMap = initTable[SymId, SymId]()
   var byAddr = initHashSet[SymId]()
   var substs = initTable[SymId, Cursor]()
+  let borrowsFirst = borrowsFirstArg(routine.retType)
+  var isFirst = true
   var paramCount = 0
   while params.hasMore:
     let param = asLocal(params)
     var typ = param.typ
     let name = param.name
+    let marked = markedLocation(iter)
+    let isMarked = not cursorIsNil(marked)
+    let afterArg = (var a = iter; skip a; a)
+    if isMarked: iter = marked
     if typ.typeKind in {TypedescT, StaticT}:
       # Compile-time parameter: no local, the backend has no type for it.
       if iter.kind == Symbol:
         relationsMap[name.symId] = iter.symId
-      skip iter
+      iter = afterArg
       skip params
       continue
-    if bindsByAddr(typ, iter) and isSimpleLocation(iter):
-      # The parameter stands for the caller's location (see below); a simple
-      # one is written out at every use instead of through a pointer.
+    let byValue = typ.typeKind in {MutT, OutT, LentT, SinkT}
+    if isMarked and not byValue and isSimpleLocation(iter):
+      # written out at every use
       substs[name.symId] = iter
-      skip iter
+      iter = afterArg
+      isFirst = false
       skip params
       continue
     let newName = pool.symId("`lf." & $e.instId)
     inc e.instId
-    if bindsByAddr(typ, iter):
-      # The parameter names the caller's location, not a bitwise copy of it:
-      # a copy would keep the old buffer after the loop body replaced it, and
-      # the iterator would read freed memory (#3425). Bound like a `var`
-      # parameter, the iterator sees the new value and its bounds checks
-      # see the new length.
+    if (isMarked or (isFirst and borrowsFirst and canHaddr(iter))) and
+        not byValue and not isViewType(typ):
+      # The loop variable points into the argument itself, not into a copy. A
+      # copied view still points to the same elements.
       w.addParLe CursorS, name.info
       w.addSymDef(newName, name.info)
       w.addDotToken()
@@ -781,7 +799,9 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
     else:
       createDecl(e, w, newName, typ, iter, name.info,
                  if constructsValue(iter): VarS else: CursorS, needsAddr=false)
+    iter = afterArg
     relationsMap[name.symId] = newName
+    isFirst = false
     inc paramCount
     skip params
   var body = routine.body

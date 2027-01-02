@@ -28,6 +28,7 @@ import nimony_model, symtabs, builtintypes, decls, programs, sigmatch, conceptca
   semos, langmodes, derefs, vtables_frontend,
   contracts_fir, exprexec, semimport, module_plugins, sem, semwarnings, templates, typeprops
 import ".." / finalir / finalir
+import features
 when not defined(nimony):
   import ".." / validator / phase_validator
 
@@ -531,7 +532,7 @@ proc lowerAndProve(c: var SemContext; dest: var TokenBuf) =
   if c.g.config.keepSemTree:
     # The structured tree, for the sem validator; the compiler never reads it.
     onRaiseQuit writeFile(dest, c.g.config.nifcachePath & "/" & c.thisModuleSuffix & ".sem.nif")
-  var fir = lowerToFinalIr(dest, c.thisModuleSuffix, c.g.config.bits)
+  var fir = lowerToFinalIr(dest, c.thisModuleSuffix, c.features, c.g.config.bits)
   when true: #defined(enableContracts):
     let hooks = c.typeHooks
     assert hooks != nil # `semdata` is a `lenientnils` module
@@ -540,6 +541,8 @@ proc lowerAndProve(c: var SemContext; dest: var TokenBuf) =
     if reporters.reportErrors(moreErrors) > 0:
       quit 1
   dest = stripAnalysisFacts(ensureMove fir)
+  if LegacyBorrowsFeature in c.features:
+    dest = markLocationArgs(move dest)
 
 proc runPhases(c: var SemContext; dest: var TokenBuf; n0: Cursor) =
   ## The three sem phases. Each phase's buffer is consumed by the next one and

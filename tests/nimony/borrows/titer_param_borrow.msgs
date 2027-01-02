@@ -1,0 +1,5 @@
+tests/nimony/borrows/titer_param_borrow.nim(23, 7) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/titer_param_borrow.nim(29, 7) Error: 'b' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/titer_param_borrow.nim(35, 6) Error: 'h' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/titer_param_borrow.nim(41, 5) Error: 'hs' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/titer_param_borrow.nim(44, 18) Error: cannot iterate over a location reached through a `ref`: an alias of the `ref` could mutate it during the loop; iterate by index, or over `uncheckedBorrow(...)` to take that risk [pass --verbose for the Final IR]

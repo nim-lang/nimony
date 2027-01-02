@@ -1,72 +1,10 @@
-# An inline iterator's parameter names the caller's location: when the loop
-# body replaces the argument, the iterator reads the new value instead of the
-# freed old buffer (#3425).
+# The arguments of an iterator are evaluated once, when the loop begins, like
+# those of any call. A plain value is a copy (#3821); what the iterator reads
+# through the caller's storage is borrowed, see `titer_param_borrow` (#3425).
 
-import std/syncio
+import std/[syncio, deques]
 
-iterator each(s: seq[int]): int =
-  for i in 0 ..< s.len:
-    yield s[i]
-
-iterator zipSum(a, b: seq[int]): int =
-  for i in 0 ..< a.len:
-    yield a[i] + b[i]
-
-proc show(s: seq[int]) =
-  var line = ""
-  for x in s:
-    if line.len > 0: line.add " "
-    line.add $x
-  echo line
-
-type
-  Holder = object
-    s: seq[int]
-
-proc replaceFirst =
-  var s = @[1, 2, 3]
-  var seen: seq[int] = @[]
-  for x in each(s):
-    seen.add x
-    if seen.len == 1:
-      s = @[10, 20, 30]
-  show seen
-
-proc replaceSecond =
-  var a = @[1, 2, 3]
-  var b = @[0, 0, 0]
-  var seen: seq[int] = @[]
-  for x in zipSum(a, b):
-    seen.add x
-    if seen.len == 1:
-      b = @[100, 200, 300]
-  show seen
-
-proc replaceField =
-  var h = Holder(s: @[1, 2, 3])
-  var seen: seq[int] = @[]
-  for x in each(h.s):
-    seen.add x
-    if seen.len == 1:
-      h.s = @[7, 8, 9]
-  show seen
-
-proc replaceElement =
-  # A variable index is not written out at every use: the location is taken
-  # once, through its address.
-  var hs = @[@[0], @[1, 2, 3]]
-  var k = 1
-  var seen: seq[int] = @[]
-  for x in each(hs[k]):
-    seen.add x
-    if seen.len == 1:
-      hs[k] = @[4, 5, 6]
-      k = 0
-  show seen
-
-proc countingReadsBound =
-  # Every location argument is the caller's location, an `int` too: the
-  # bound is read on every iteration.
+proc countingReadsBoundOnce =
   var n = 3
   var count = 0
   for i in 0 ..< n:
@@ -74,8 +12,79 @@ proc countingReadsBound =
     n = 10
   echo count
 
-replaceFirst()
-replaceSecond()
-replaceField()
-replaceElement()
-countingReadsBound()
+proc growBound(s: var seq[int]) =
+  # `s[0]` is read before the body moves the storage of `s`.
+  var rounds = 0
+  for i in 0 ..< s[0]:
+    inc rounds
+    if rounds == 1:
+      for k in 0 ..< 100: s.add 0
+    if rounds > 50: break
+  echo "rounds ", rounds, ", s[0] ", s[0]
+
+proc growNested(s: var seq[int]) =
+  var rounds = 0
+  for a in 0 ..< 2:
+    for i in 0 ..< s[a]:
+      inc rounds
+      if rounds == 1:
+        for k in 0 ..< 1000: s.add 0
+      if rounds > 50: break
+  echo "nested ", rounds
+
+type
+  Limits = object
+    first, last: int
+
+iterator span(x: Limits): int =
+  for i in x.first .. x.last:
+    yield i
+
+proc growPlainObject =
+  var s = @[Limits(first: 2, last: 5)]
+  var k = 0
+  var rounds = 0
+  for x in span(s[k]):
+    inc rounds
+    if rounds == 1:
+      for j in 0 ..< 100: s.add Limits(first: 0, last: 0)
+    if rounds > 50: break
+  echo "span ", rounds
+
+proc writeThrough =
+  # A `var` loop variable points into the argument itself.
+  var ds = @[initDeque[int](), initDeque[int]()]
+  ds[1].addLast 1
+  ds[1].addLast 2
+  var k = 1
+  for x in items(ds[k]): x = x * 10
+  echo ds[1][0], " ", ds[1][1]
+
+type
+  Res = object
+    n: int
+
+proc `=destroy`(r: Res) = discard
+proc `=wasMoved`(r: var Res) = r.n = 0
+proc `=copy`(dest: var Res; src: Res) {.error.}
+
+iterator upto(r: Res): int =
+  for i in 0 ..< r.n: yield i
+
+proc notCopyable =
+  # Borrowing makes no copy.
+  var s: seq[Res] = @[]
+  s.add Res(n: 3)
+  var k = 0
+  var sum = 0
+  for i in upto(s[k]): sum = sum + i
+  echo "sum ", sum
+
+countingReadsBoundOnce()
+var grown = @[6, 0, 0, 0]
+growBound grown
+var nested = @[3, 4]
+growNested nested
+growPlainObject()
+writeThrough()
+notCopyable()

@@ -44,13 +44,14 @@ propagate to importers. The full list is in
 | `"anonBlockBreaks"` | an unlabeled `break` leaving a `block` |
 | `"assumeSync"` | unrestricted access to mutable globals |
 | `"lenientAliasing"` | `f(x, x)` where one parameter is `var` |
+| `"legacyBorrows"` | mutating what a `for` loop iterates over, as in Nimony 6.0.0; not part of `v2` |
 | `"varToverloads"` | overloading on `var T` |
 | `"autoclosures"` | implicit `.closure` for nested routines |
 | `"canraise"` | raising without a `.raises` annotation |
 | `"implicitGenerics"` | a type class as a parameter type, `proc p(x: SomeInteger)` |
 
 `{.feature: "v2".}` turns on all compatibility features except
-`canraise`. It is the quickest way to get a module compiling; then remove
+`canraise` and `legacyBorrows`. It is the quickest way to get a module compiling; then remove
 features one by one.
 
 
