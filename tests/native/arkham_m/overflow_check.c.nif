@@ -1,5 +1,4 @@
 (.nif27)
-(.indexat 845              )
 (stmts
  (proc :exit.0
   (params
@@ -8,6 +7,18 @@
   (pragmas
    (importc "exit"))
   (stmts .))
+ (proc :sums.0
+  (params (param :a.0 . (i 32)) (param :b.0 . (i 32)) (param :c.0 . (i 32)))
+  (i 32) .
+  (stmts
+   (var :x.0 . (i 32) .)
+   (var :y.0 . (i 32) .)
+   (var :s.0 . (i 32) .)
+   (keepovf (add (i 32) a.0 b.0) x.0)
+   (keepovf (add (i 32) b.0 c.0) y.0)
+   (keepovf (add (i 32) x.0 y.0) s.0)
+   (if (elif (ovf) (stmts (ret 1))))
+   (ret 0)))
  (proc :main.0
   (params)
   (i 32)
@@ -54,4 +65,6 @@
       (asgn r.0
        (add
         (i 32)r.0 2)))))
-   (call exit.0 r.0))))(.index)
+   (if (elif (neq (call sums.0 750000000 375000000 750000000) 1) (stmts (call exit.0 1))))
+   (if (elif (neq (call sums.0 1500000000 1500000000 (neg (i 32) 1500000000)) 0) (stmts (call exit.0 2))))
+   (call exit.0 r.0))))

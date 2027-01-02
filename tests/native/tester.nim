@@ -9,6 +9,7 @@ from "../../src/lib/platform" import nil
 # way to check a sequence whose whole point is that running it changes nothing.
 import "../../src/nifasm/arm64/encoder"
 import "../../src/nifasm/core/buffers"
+import "../../src/nifasm/image/macho"
 from "../../src/nifasm/image/elf" import Elf64_Ehdr, Elf64_Phdr, PF_W
 
 const
@@ -1314,6 +1315,92 @@ proc arkhamQemuTests() =
     inc passed
   echo passed, " / ", total, " arkham linux_arm64 (qemu) tests successful (",
        skipped, " Darwin-only skipped)"
+
+proc machoTvarObjectTests() =
+  ## `nifasm --emit-obj` for Darwin: thread-local variables in the object that ld
+  ## links. `tvar_arg_order` reads two, `pad` that starts as 0 and `tg` that starts
+  ## as 7. Needs no Mac: what ld and dyld go by is in the file. Each has a
+  ## descriptor in `__thread_vars` that names dyld's thunk and the initial value in
+  ## `__thread_data`, and the code reaches it through the pair of relocations ld
+  ## accepts for a thread-local.
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
+  createDir workDir
+  let asmNif = workDir / "tvar_arg_order.macho.asm.nif"
+  let obj = workDir / "tvar_arg_order.macho.o"
+  exec quoteShell(arkham) & " -a:arm64 -o:" & quoteShell(asmNif) & " " &
+       quoteShell("tests" / "native" / "arkham" / "tvar_arg_order.c.nif")
+  exec quoteShell(nifasm) & " --emit-obj -o:" & quoteShell(obj) & " " & quoteShell(asmNif)
+  let image = readFile(obj)
+
+  proc at[T](offset: int; t: typedesc[T]): T =
+    result = default(T)
+    if offset < 0 or offset + sizeof(T) > image.len:
+      quit "FAILURE Mach-O thread-local object: an offset points outside the file"
+    copyMem(addr result, unsafeAddr image[offset], sizeof(T))
+  proc check(cond: bool; what: string) =
+    if not cond: quit "FAILURE Mach-O thread-local object: " & what
+
+  var segmentAt, symtabAt = -1
+  var command = sizeof(MachO_Header)
+  for _ in 0 ..< int(at(0, MachO_Header).ncmds):
+    let c = at(command, MachO_LoadCommand)
+    if c.cmd == LC_SEGMENT_64: segmentAt = command
+    elif c.cmd == LC_SYMTAB: symtabAt = command
+    inc command, int(c.cmdsize)
+  check segmentAt >= 0 and symtabAt >= 0, "the segment or the symbol table is missing"
+  let segment = at(segmentAt, MachO_Segment64)
+  let sections = segmentAt + sizeof(MachO_Segment64)
+  let symtab = at(symtabAt, MachO_Symtab)
+  proc section(i: int): MachO_Section64 = at(sections + i * sizeof(MachO_Section64), MachO_Section64)
+  proc symbol(i: int): MachO_Nlist64 = at(int(symtab.symoff) + i * sizeof(MachO_Nlist64), MachO_Nlist64)
+  proc name(i: int): string =
+    let start = int(symtab.stroff) + int(symbol(i).n_strx)
+    image[start ..< image.find('\0', start)]
+  proc target(s: MachO_Section64; address: int; kind: uint32): int =
+    ## The symbol that the relocation of this kind at `address` names.
+    result = -1
+    for i in 0 ..< int(s.nreloc):
+      let r = at(int(s.reloff) + i * sizeof(MachO_RelocInfo), MachO_RelocInfo)
+      if int(r.r_address) == address and r.r_info shr 28 == kind:
+        result = int(r.r_info and 0xFFFFFF)
+    check result >= 0, "no relocation of type " & $kind & " at " & $address
+
+  var code, vars, data = -1
+  for i in 0 ..< int(segment.nsects):
+    let flags = section(i).flags
+    if (flags and S_ATTR_PURE_INSTRUCTIONS) != 0: code = i
+    elif (flags and 0xFF) == S_THREAD_LOCAL_VARIABLES: vars = i
+    elif (flags and 0xFF) == S_THREAD_LOCAL_REGULAR: data = i
+  check code >= 0 and vars >= 0 and data >= 0, "a section is missing"
+
+  let text = section(code)
+  var pad, tg = -1'i64                  # the initial values
+  for i in 0 ..< int(text.nreloc):
+    let r = at(int(text.reloff) + i * sizeof(MachO_RelocInfo), MachO_RelocInfo)
+    if r.r_info shr 28 != ARM64_RELOC_TLVP_LOAD_PAGE21: continue
+    # The access: `adrp` and the load behind it name the same descriptor.
+    let site = int(r.r_address)
+    let variable = int(r.r_info and 0xFFFFFF)
+    check text.target(site + 4, ARM64_RELOC_TLVP_LOAD_PAGEOFF12) == variable,
+          "an access names two symbols"
+    check (at(int(text.offset) + site + 4, uint32) and 0xFFC00000'u32) == 0xF9400000'u32,
+          "ld wants a load (`ldr x, [x, #off]`) at the low half of an access"
+    check int(symbol(variable).n_sect) == vars + 1, "an access does not name a descriptor"
+    # The descriptor: thunk, key, address of the initial value.
+    let descriptor = int(symbol(variable).n_value - section(vars).address)
+    check name(section(vars).target(descriptor, ARM64_RELOC_UNSIGNED)) == TlvBootstrapSym,
+          "a descriptor does not start with dyld's thunk"
+    let init = section(vars).target(descriptor + 16, ARM64_RELOC_UNSIGNED)
+    check int(symbol(init).n_sect) == data + 1, "an initial value is not in `__thread_data`"
+    let value = at(int(section(data).offset) + int(symbol(init).n_value - section(data).address), int64)
+    case name(variable)
+    of "_pad.0": pad = value
+    of "_tg.0": tg = value
+    else: check false, "an access names " & name(variable)
+  check pad == 0 and tg == 7, "`pad` and `tg` start as " & $pad & " and " & $tg & ", expected 0 and 7"
+  echo "1 / 1 Mach-O thread-local object tests successful"
 
 # BEFORE anything that runs them, and unconditionally: a suite that skips still
 # leaves the next one needing these, and not every suite here can skip.
@@ -3161,6 +3248,8 @@ avrAsmTests()
 arkhamAvrTests()
 arkhamAvrRejections()
 undeclaredStaticAddrTests()
+
+machoTvarObjectTests()
 
 # arkham native-codegen tests: arkham emits the host arch (x86-64 on Linux,
 # AArch64/Darwin on macOS), so we run them only where the binaries execute.
