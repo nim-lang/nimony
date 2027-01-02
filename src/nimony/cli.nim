@@ -93,7 +93,9 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
   result = true
 
   if isWarningOption(key):
-    # not for a host compile: what a macro plugin uses is not this program's
+    # the driver's business alone, see `deps.reportWarnings`
+    forwardArg = false
+    forwardArgLengc = false
     forwardArgHost = false
     parseWarningOption config, key, val
     return
@@ -323,6 +325,8 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     if config.parallelBuild < 0:
       quit "invalid value for --parallelBuild; expected a number (0 = all cores)"
   of "warnings", "w":
+    forwardArg = false
+    forwardArgLengc = false
     forwardArgHost = false
     case normalize(val)
     of "on": config.warningsOff = {}

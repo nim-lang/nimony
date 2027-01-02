@@ -77,6 +77,11 @@ type
     info*: NifLineInfo
     off*: set[WarningKind]
 
+  Warning* = object
+    kind*: WarningKind
+    info*: NifLineInfo
+    msg*: string
+
   SemFlag* = enum
     KeepMagics
     AllowOverloads
@@ -374,9 +379,8 @@ type
     warningStack*: seq[set[WarningKind]]
       ## the `warningsOff` of the enclosing `{.push.}` sections
     warningSwitches*: seq[WarningSwitch]
-      ## every change of `warningsOff`, for `semwarnings.reportWarnings`
-    warnings*: seq[(string, string)]
-      ## position and text of the warnings the driver is to print
+      ## every change of `warningsOff`, for `semwarnings.recordWarnings`
+    warnings*: seq[Warning] ## what the driver is to print
     executeExpr*: SemExpressionExecutor
     semStmtCallback*: SemStmtCallback
     semGetSize*: SemGetSize
@@ -409,7 +413,7 @@ type
     expanded*: TokenBuf
     foldedUses*: TokenBuf
       ## the symbols used in the expressions that constant evaluation replaced
-      ## by their values, for `semwarnings.reportWarnings`
+      ## by their values, for `semwarnings.recordWarnings`
     inlinedAlias*: SymId
       ## The first type alias a type's semcheck replaced by its body since this
       ## was reset to `NoSymId`, outside of any template expansion it entered

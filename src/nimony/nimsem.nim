@@ -46,10 +46,6 @@ Options:
   --base:PATH               set the base directory for the configuration system
   --nimcache:PATH           set the path used for generated files
   --flags:FLAGS             undocumented flags
-  --warnings:on|off         turn all warnings on or off (default: on)
-  --warning:NAME:on|off     turn one warning on or off: `Deprecated`
-  --warningAsError:NAME:on|off
-                            make a warning an error (default: off)
   --novalidate              skip running the plugin validator on plugin sources
   --verbose                 dump Final IR (and other diagnostics) on contract
                             analysis failures

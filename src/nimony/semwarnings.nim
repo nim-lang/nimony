@@ -6,10 +6,11 @@
 
 ## The warnings of the semantic checker.
 ##
-## Warnings are reported once a module is checked and free of errors, by a pass
-## over its tree. Sem itself only keeps track of the switches
-## (`{.push warning[Deprecated]: off.}`): every switch is recorded with its
-## position, and a warning asks for the last one before its own position. So a
+## Warnings are collected once a module is checked and free of errors, by a pass
+## over its tree, and printed by the driver (`deps.reportWarnings`). Sem itself
+## only keeps track of the switches (`{.push warning[Deprecated]: off.}`): every
+## switch is recorded with its position, and a warning asks for the last one
+## before its own position. So a
 ## use that sem replaced (a template call, an alias), which the tree has in its
 ## list of expanded symbols and no longer where it was written, is still
 ## switched off by the section it was written in.
@@ -82,11 +83,6 @@ proc isSwitchedOff(c: SemContext; kind: WarningKind; info: NifLineInfo): bool =
 # ------------------ deprecated symbols --------------------------------
 
 type
-  Warning = object
-    kind: WarningKind
-    info: NifLineInfo
-    msg: string
-
   DeprecationPass = object
     messages: Table[SymId, string] ## "" for a symbol that is not deprecated
     ownFiles: HashSet[string]      ## the module's file and what it includes
@@ -153,49 +149,30 @@ proc collectUses(p: var DeprecationPass; c: SemContext; n: var Cursor) =
       while n.hasMore: collectUses p, c, n
 
 proc cmpWarnings(a, b: Warning): int =
-  result = cmp(pool.filenames[a.info.file], pool.filenames[b.info.file])
+  result = cmp(realFile(pool.filenames[a.info.file]), realFile(pool.filenames[b.info.file]))
   if result == 0: result = cmp(a.info.line, b.info.line)
   if result == 0: result = cmp(a.info.col, b.info.col)
   if result == 0: result = cmp(a.msg, b.msg)
 
-# ------------------ reporting -----------------------------------------
+# ------------------ recording -----------------------------------------
 
-proc reportWarnings*(c: var SemContext; dest: var TokenBuf): int =
-  ## Reports the warnings of the checked module `dest`, and returns how many of
-  ## them `--warningAsError` made errors. In a build, which passes an
-  ## `--optionkey`, the warnings proper go into `c.warnings`, for the driver to
-  ## print also when it reuses this module's output. The toolchain's own modules are
-  ## checked in every user's build and report none, unless one is the main
-  ## module. Nor does the nested build of a compile-time evaluation: its modules
-  ## are the program's, whose own build reports them.
-  result = 0
-  if WarnDeprecated in c.g.config.warningsOff or c.g.config.evaluating.len > 0:
-    return
+proc recordWarnings*(c: var SemContext; dest: var TokenBuf) =
+  ## Stores the warnings of the checked module `dest` in `c.warnings`, for the
+  ## module's `.s.deps.nif`. The driver prints them from there, also when it
+  ## reuses this module's output, and applies `--warning` and
+  ## `--warningAsError` (`deps.reportWarnings`).
   var n = beginRead(dest)
-  let moduleFile = realFile(getFile(n.info))
-  if IsMain in c.moduleFlags or not isToolchainFile(moduleFile):
-    var p = DeprecationPass()
-    p.ownFiles.incl shortenDir(moduleFile)
-    for f in c.meta.includedFiles: p.ownFiles.incl shortenDir(f)
-    collectUses p, c, n
-    if c.foldedUses.len > 0:
-      var folded = beginRead(c.foldedUses)
-      while folded.hasMore: collectUses p, c, folded
-      endRead folded
-    sort p.found, cmpWarnings
-    var r = Reporter(verbosity: 2, noColors: not useColors())
-    var previous = ""
-    for w in p.found:
-      let pos = infoToStr(w.info)
-      let msg = w.msg & " [" & $w.kind & "]"
-      # a generic's instances repeat the uses of the generic
-      if previous != pos & msg:
-        previous = pos & msg
-        if w.kind in c.g.config.warningsAsErrors:
-          r.error pos, msg
-        elif c.g.config.optionKey.len > 0:
-          c.warnings.add (pos, msg)
-        else:
-          r.warn pos, msg
-    result = r.errors
+  var p = DeprecationPass()
+  p.ownFiles.incl shortenDir(realFile(getFile(n.info)))
+  for f in c.meta.includedFiles: p.ownFiles.incl shortenDir(f)
+  collectUses p, c, n
   endRead(n)
+  if c.foldedUses.len > 0:
+    var folded = beginRead(c.foldedUses)
+    while folded.hasMore: collectUses p, c, folded
+    endRead folded
+  sort p.found, cmpWarnings
+  for w in p.found:
+    # a generic's instances repeat the uses of the generic
+    if c.warnings.len == 0 or cmpWarnings(c.warnings[^1], w) != 0:
+      c.warnings.add w

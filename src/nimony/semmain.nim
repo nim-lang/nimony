@@ -144,10 +144,10 @@ proc writeNewDepsFile(c: var SemContext; outfile: string) =
       # the options this sem output was made with, see `deps.optionKey`
       deps.buildTree TagId(OptionkeyIdx), NoLineInfo:
         deps.addStrLit c.g.config.optionKey
-    for (pos, msg) in c.warnings:
-      deps.buildTree TagId(WarningIdx), NoLineInfo:
-        deps.addStrLit pos
-        deps.addStrLit msg
+    for w in c.warnings:
+      deps.buildTree TagId(WarningIdx), w.info:
+        deps.addStrLit $w.kind
+        deps.addStrLit w.msg
   let depsFile = changeModuleExt(outfile, ".s.deps.nif")
   onRaiseQuit writeFile(deps, depsFile)
 
@@ -673,7 +673,7 @@ proc semcheckPostProcess(c: var SemContext; dest: var TokenBuf) =
 
   if reportErrors(dest) == 0:
     # a plugin round that follows checks the module again
-    if not c.hasPendingPlugins and reportWarnings(c, dest) > 0: quit 1
+    if not c.hasPendingPlugins: recordWarnings c, dest
     var afterSem = move dest
     if c.genericInnerProcs.len > 0:
       reorderInnerGenericInstances(c, afterSem)

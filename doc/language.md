@@ -5646,8 +5646,7 @@ uses are not reported:
 - uses in code that is itself `.deprecated`,
 - `import` and `export` of the symbol,
 - uses in the body of another module's template or generic; compiling that
-  module reports them,
-- uses within the standard library.
+  module reports them.
 
 
 ### Warnings
