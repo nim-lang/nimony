@@ -145,3 +145,56 @@ proc viewReadAfterSink =
   discard view[0]
 
 viewReadAfterSink()
+
+# 13. A tuple assignment writes each of its elements.
+proc nestedTupleStore(h: var Holder) =
+  var last = 0
+  var n = 0
+  for x in h.items:
+    (n, (last, h.items)) = (1, (x, @[4]))
+
+nestedTupleStore(holder)
+
+# ... also while an argument evaluated before it still points into `s`,
+proc show(x: string; n: int) = discard
+
+proc tupleStoreInArgument =
+  var s = @["a", "b"]
+  var n = 0
+  show(s[0], ((s, n) = (@["c"], 1); n))
+
+tupleStoreInArgument()
+
+# ... and a view among the elements borrows what it gets.
+proc tupleRebind =
+  var s = @[1, 2, 3]
+  var t = @[4, 5]
+  var n = 0
+  var view = toOpenArray(s)
+  (view, n) = (a: toOpenArray(t), b: 1)
+  t.add 6
+  discard view[n]
+
+tupleRebind()
+
+proc partlyFromItself =
+  var s = @[1, 2, 3]
+  var t = @[4, 5]
+  var pair = (toOpenArray(s), toOpenArray(s))
+  pair = (toOpenArray(t), toOpenArray(pair[1], 0, 0))
+  t.add 6
+  discard pair[0][0]
+
+partlyFromItself()
+
+proc tupleSwapOfViews =
+  var s = @[1, 2, 3]
+  var t = @[4, 5]
+  var v = toOpenArray(s)
+  block:
+    var w = toOpenArray(t)
+    (w, v) = (v, w)
+  t.add 6
+  discard v[0]
+
+tupleSwapOfViews()

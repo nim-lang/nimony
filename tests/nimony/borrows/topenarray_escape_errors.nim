@@ -99,4 +99,12 @@ proc viewOfSecondParamViaReturn(i: int; s: seq[int]): openArray[int] =
 
 discard viewOfSecondParamViaReturn(0, @[1])
 
+# 12. Same through an element of a tuple assignment.
+proc escapeViaTuple(n: var int): openArray[int] =
+  var s = @[1, 2, 3]
+  (result, n) = (toOpenArray(s), s.len)
+
+var n = 0
+discard escapeViaTuple(n)
+
 {.feature: "assumeSync".}  # test program: globals shared freely
