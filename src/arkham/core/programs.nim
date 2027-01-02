@@ -915,51 +915,6 @@ proc checkImportLib*(tgt: CallTarget) =
       "` names no import library; annotate the declaration with " &
       "`dynlib` (e.g. `dynlib: \"kernel32\"`)"
 
-proc embeddedTypeRefs(c: Cursor; acc: var seq[SymId]) =
-  ## The named types nifasm looks up when it reads the type tree at `c`: an
-  ## object's base and its fields' types, an array's element, and the by-value
-  ## parameters and results of a proc type. Only a pointer's pointee is
-  ## resolved lazily.
-  if c.kind == Symbol:
-    acc.add c.symId
-  elif c.kind == TagLit:
-    if c.typeKind in {PtrT, AptrT}: return
-    var cc = c
-    cc.into:
-      while cc.hasMore:
-        embeddedTypeRefs(cc, acc)
-        skip cc
-
-proc orderTypesByEmbedding(list: var seq[(SymId, Cursor)]) =
-  ## Leng keeps a type section in source order, where a type may name one
-  ## declared after it (`C = object of Base` before `Base`). arkham inlines a
-  ## field's object type but names a BASE type, and nifasm resolves such a name
-  ## as it reads the declaration — so a derived type ahead of its base was
-  ## "Unknown type". Visit the types needed to parse each declaration
-  ## first. A type whose own signature names it has no such order.
-  var index = initTable[SymId, int]()
-  for i, (name, _) in list: index[name] = i
-  var state = newSeq[int](list.len)             # 0 unvisited, 1 on stack, 2 done
-  var ordered = newSeqOfCap[(SymId, Cursor)](list.len)
-  proc visit(i: int; list: seq[(SymId, Cursor)]; index: Table[SymId, int];
-             state: var seq[int]; ordered: var seq[(SymId, Cursor)]) =
-    if state[i] != 0: return
-    state[i] = 1
-    var deps: seq[SymId] = @[]
-    var c = list[i][1]
-    c.into:
-      inc c                                     # name
-      skip c                                    # type pragmas
-      embeddedTypeRefs(c, deps)
-      while c.hasMore: skip c                   # drain so `into` stays balanced
-    for d in deps:
-      let j = index.getOrDefault(d, -1)
-      if j >= 0: visit(j, list, index, state, ordered)
-    state[i] = 2
-    ordered.add list[i]
-  for i in 0 ..< list.len: visit(i, list, index, state, ordered)
-  list = ordered
-
 proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
               darwin = false; windows = false; crtEntry = false;
               freebsd = false; facts: seq[string] = @[]; efi = false;
@@ -1033,7 +988,6 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
           result.mainTypeList.add (tc.symId, typeStart)   # emitted as text
           while tc.hasMore: skip tc           # drain so `into` stays balanced
       skip ct
-  orderTypesByEmbedding(result.mainTypeList)
   # Pass 2: globals, thread-locals and procs.
   var c = buf.beginRead()
   c.into:
