@@ -204,6 +204,7 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   # It types the element width of a store such as `dst[i] = v` through
   # typenav, so it vectorizes only with a type context, like `memidioms`.
   var loops = LoopOpts(vecSuffix: "vec." & suffix, unswitch: passOn("unswitch"),
+                       params: params,
                        vecMode: if passOn("vectorize"): target.vecMode else: vecOff)
   # The inliner's by-address residue is folded first. A `var seq` read
   # through `[]` arrives as `(dot (deref (haddr (deref c))) data)` while the
@@ -455,15 +456,16 @@ when isMainModule:
     var st = Stats()
     var o = optimizeModule(b, "t", st)
     toString(o)
-  proc testTypeCtx(b: TokenBuf; intrinsics: var TokenBuf): MainModule =
+  proc testTypeCtx(b: TokenBuf; intrinsics: var TokenBuf; wide = false): MainModule =
     ## An empty type context in `b`'s pools that knows the vectorizer's
-    ## intrinsic rows, as `processFile` registers them before optimizing.
+    ## intrinsic rows and `copyMemIns`, as `processFile` registers them before optimizing.
     ## `intrinsics` holds those declarations and must outlive the result.
     result = MainModule(pool: b.pool, tags: b.tags,
                         builtinTypes: initTable[string, Cursor](),
                         current: TypeScope(locals: initTable[SymId, Cursor]()))
     intrinsics = createTokenBuf(256, b.pool, b.tags)
-    addVecIntrinsicDecls(intrinsics, "vec.t")
+    addVecIntrinsicDecls(intrinsics, "vec.t", wide)
+    addMemIntrinsicDecl(intrinsics, "mem.t", CopyMemOp)
     var di = beginRead(intrinsics)
     while di.hasMore:
       result.registerProcDecl(di)
@@ -558,4 +560,91 @@ when isMainModule:
     doAssert st.vectorized == 2,
       "expected both loops vectorized, got " & $st.vectorized & ": " &
       toString(optimized)
+  block vectorizer_int_loops:
+    # Integer fills and adds: the rows both 128-bit targets have, at every lane
+    # width; AVX2 has none, so there the loops stay scalar.
+    proc vectorized(typ, stmts: string; mode: VecMode; got: var string): bool =
+      var b = parseFromBuffer(
+        ("(stmts (proc :f.0 (params (param :r.0 . (ptr T)) (param :a.0 . (ptr T)) " &
+         "(param :k.0 . T) (param :n.0 . (i 64))) . . (stmts (var :i.0 . (i 64) 0) " &
+         "(ite (lt i.0 n.0) (stmts (loop (stmts " & stmts &
+         " (asgn i.0 (add (i 64) i.0 1)) (continue (lt i.0 n.0))))) .))))"
+        ).replace("T", typ), "t", 500, sharedTags = createLengTagPool())
+      var st = Stats()
+      var intrinsics = default(TokenBuf)
+      var m = testTypeCtx(b, intrinsics)
+      var optimized = optimizeModule(b, "t", st, addr m, nil,
+                                     Target(vecMode: mode, mem: MemOpts(intrinsics: true)))
+      got = toString(optimized)
+      result = st.vectorized == 1
+    const loops = [
+      ("fill", "(asgn (pat r.0 i.0) k.0)"),
+      ("fill literal", "(asgn (pat r.0 i.0) (conv T 5))"),
+      ("add", "(asgn (pat r.0 i.0) (add T (pat a.0 i.0) k.0))"),
+      ("add in place", "(var :p.0 . (ptr T) (addr (pat r.0 i.0))) " &
+        "(var :q.0 . (ptr T) (addr (deref p.0))) " &
+        "(asgn (deref q.0) (add T (deref q.0) 5))")]
+    for bits in ["8", "16", "32", "64"]:
+      for (name, stmts) in loops:
+        for mode in [vecSse, vecNeon, vecAvx2]:
+          var got = ""
+          let ok = vectorized("(i " & bits & ")", stmts, mode, got)
+          doAssert ok == (mode != vecAvx2), name & " " & bits & " " & $mode & ": " & got
+          if ok:
+            doAssert "(instr vdupi." in got, got
+            doAssert ("(instr vaddi." in got) == name.startsWith("add"), got
+  block type_safety_contract_decides_byte_stores:
+    # `q[i] = g` with `g` of unknown type: the scalar types cannot tell whether
+    # the store writes `g`, so the broadcast would be wrong. The element rule
+    # of the type-safety contract (`loopfacts`) says it cannot, as `g` is no
+    # array element, unless `q` comes from a punning cast: raw memory getting
+    # its type (`alloc`'s `pointer`) keeps the contract, address arithmetic
+    # does not.
+    proc vectorizedWith(src: string; got: var string): bool =
+      var b = parseFromBuffer(
+        "(stmts (proc :f.0 (params (param :r.0 . (ptr (void))) " &
+        "(param :n.0 . (i 64))) . . (stmts (var :q.0 . (aptr (u 8)) " & src & ") " &
+        "(var :i.0 . (i 64) 0) " &
+        "(ite (lt i.0 n.0) (stmts (loop (stmts (asgn (pat q.0 i.0) g.0) " &
+        "(asgn i.0 (add (i 64) i.0 1)) (continue (lt i.0 n.0))))) .))))",
+        "t", 500, sharedTags = createLengTagPool())
+      var st = Stats()
+      var intrinsics = default(TokenBuf)
+      var m = testTypeCtx(b, intrinsics)
+      var optimized = optimizeModule(b, "t", st, addr m, nil,
+                                     Target(vecMode: vecNeon, mem: MemOpts(intrinsics: true)))
+      got = toString(optimized)
+      result = st.vectorized == 1
+    var got = ""
+    doAssert vectorizedWith("(cast (aptr (u 8)) r.0)", got),
+      "raw memory given its type must vectorize: " & got
+    doAssert not vectorizedWith("(cast (aptr (u 8)) (add (u 64) (cast (u 64) r.0) 1))", got),
+      "a store through address arithmetic must not assume `g` untouched: " & got
+  block no_vector_loop_beside_a_mem_copy:
+    # The loop a `copyMemIns` leaves runs only for ranges that overlap, a vector
+    # loop only for ranges that do not. A copy with an offset gets no
+    # `copyMemIns`, so its vector loop stays.
+    proc optimized(typ, dst: string; mode: VecMode; st: var Stats): string =
+      var b = parseFromBuffer(
+        ("(stmts (proc :f.0 (params (param :r.0 . (ptr T)) (param :a.0 . (ptr T)) " &
+         "(param :o.0 . (i 64)) (param :n.0 . (i 64))) . . (stmts (var :i.0 . (i 64) 0) " &
+         "(ite (lt i.0 n.0) (stmts (loop (stmts (asgn " & dst & " (pat a.0 i.0)) " &
+         "(asgn i.0 (add (i 64) i.0 1)) (continue (lt i.0 n.0))))) .))))"
+        ).replace("T", typ), "t", 500, sharedTags = createLengTagPool())
+      var intrinsics = default(TokenBuf)
+      var m = testTypeCtx(b, intrinsics, wide = mode == vecAvx2)
+      let target = Target(vecMode: mode, mem: MemOpts(intrinsics: true))
+      recognizeMemLoops(b, "t", st, addr m, target)
+      var res = optimizeModule(b, "t", st, addr m, nil, target)
+      result = toString(res)
+    for typ in ["(f 32)", "(f 64)", "(i 8)", "(i 32)", "(i 64)"]:
+      for mode in [vecSse, vecNeon, vecAvx2]:
+        var st = Stats()
+        var got = optimized(typ, "(pat r.0 i.0)", mode, st)
+        doAssert "(instr copyMemIns." in got and "(loop" in got and st.vectorized == 0,
+          "copy " & typ & " " & $mode & ": " & got
+        st = Stats()
+        got = optimized(typ, "(pat r.0 (add (i 64) o.0 i.0))", mode, st)
+        doAssert "(instr copyMemIns." notin got and st.vectorized == 1,
+          "offset copy " & typ & " " & $mode & ": " & got
   echo "optdriver self-tests passed"

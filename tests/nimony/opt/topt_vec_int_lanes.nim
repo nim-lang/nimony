@@ -1,6 +1,7 @@
 # Integer loops under the vectorizer: an integer add or fill must not use a
 # float row, and every access must be as wide as the loop's lanes. The values
-# are negative or wrap: small positive ones add up the same as floats.
+# are negative or wrap: small positive ones add up the same as floats. That the
+# loops are vectorized is checked by the self-tests in `shoggoth/optdriver.nim`.
 
 import std / syncio
 
@@ -31,6 +32,78 @@ proc elementwise[T](x, y, k: T) {.untyped.} =
   addScalar(r, a, k)
   show r
   fill(r, k)
+  show r
+
+# Starts 0 to 3 and lengths 0 to 35: no element is missed, none past the end is written.
+
+proc inRange[T](old, x, k: T) {.untyped.} =
+  var bad = 0
+  for start in 0 .. 3:
+    for n in 0 .. 35:
+      var r = default(array[41, T])
+      var s = default(array[41, T])
+      var a = default(array[41, T])
+      for i in 0 ..< 41:
+        r[i] = old
+        s[i] = old
+        a[i] = x
+      fill(toMutOpenArray(s, start, start + n - 1), k)
+      addScalar(toMutOpenArray(r, start, start + n - 1), a, k)
+      for i in 0 ..< 41:
+        let within = i >= start and i < start + n
+        if s[i] != (if within: k else: old): inc bad
+        if r[i] != (if within: x + k else: old): inc bad
+      addAll(toMutOpenArray(s, start, start + n - 1), a, toOpenArray(r, start, start + n - 1))
+      for i in 0 ..< 41:
+        let within = i >= start and i < start + n
+        if s[i] != (if within: x + x + k else: old): inc bad
+  echo "wrong: ", bad
+
+# An element updated in place, through raw pointers and through a seq.
+
+proc increment[T](r, a: ptr UncheckedArray[T]; n: int; k: T) {.untyped, noinline.} =
+  for i in 0 ..< n: r[i] += a[i]
+  for i in 0 ..< n: r[i] += k
+
+proc increment[T](r: var seq[T]; k: T) {.untyped, noinline.} =
+  for i in 0 ..< r.len: r[i] += k
+
+proc inPlace[T](x, k: T) {.untyped.} =
+  var r = newSeq[T](19)
+  var a = newSeq[T](19)
+  for i in 0 ..< 19: a[i] = x
+  let pa = cast[ptr UncheckedArray[T]](addr a[0])
+  increment(cast[ptr UncheckedArray[T]](addr r[0]), pa, 18, k)
+  increment(r, k)
+  # overlapping ranges: each element adds the one just written
+  increment(cast[ptr UncheckedArray[T]](addr a[1]), pa, 18, T(0))
+  echo r[0], " ", r[17], " ", r[18], " ", a[1], " ", a[18]
+
+# Literals: suffixed, bare, and one of each sign in the lanes.
+
+proc literals(r: var seq[int8]) {.noinline.} =
+  for i in 0 ..< r.len: r[i] = -3
+  show r
+  for i in 0 ..< r.len: r[i] = r[i] + (-126'i8)
+  show r
+
+proc literals(r: var seq[int32]) {.noinline.} =
+  for i in 0 ..< r.len: r[i] = 0x7FFF_FFFF
+  for i in 0 ..< r.len: r[i] += 5
+  show r
+
+proc literals(r: var seq[int64]) {.noinline.} =
+  for i in 0 ..< r.len: inc r[i]
+  for i in 0 ..< r.len: r[i] = r[i] + 0x7FFF_FFFF_FFFF_FFFF
+  show r
+
+# an integer literal in a float lane: `vdup` takes no integer
+proc literals(r: var seq[float32]) {.noinline.} =
+  for i in 0 ..< r.len: r[i] = r[i] + float32(3)
+  show r
+
+proc literals(r: var seq[char]) {.noinline.} =
+  for i in 0 ..< r.len: r[i] = 'x'
   show r
 
 proc sum(a: openArray[int32]): int32 {.noinline.} =
@@ -65,6 +138,24 @@ proc main =
   elementwise(1_000_000_000'i32, 7'i32, -5'i32)
   elementwise(4_000_000_000'u32, 1'u32, 300_000_000'u32)
   elementwise(-1'i64, 1'i64, -5'i64)
+  inRange(1'i8, 100'i8, 100'i8)
+  inRange(1'u16, 65_000'u16, 40_000'u16)
+  inRange(1'i32, -7'i32, low(int32))
+  inRange(1'i64, high(int64), -2'i64)
+  inPlace(100'i8, 1'i8)
+  inPlace(65_000'u16, 40_000'u16)
+  inPlace(high(int32), -5'i32)
+  inPlace(-101'i64, high(int64))
+  var i8s = newSeq[int8](19)
+  literals(i8s)
+  var i32s = newSeq[int32](19)
+  literals(i32s)
+  var i64s = newSeq[int64](19)
+  literals(i64s)
+  var f32s = newSeq[float32](19)
+  literals(f32s)
+  var chars = newSeq[char](19)
+  literals(chars)
 
   var a32 = default(array[16, int32])
   var a16 = default(array[16, int16])

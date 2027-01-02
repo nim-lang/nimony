@@ -138,6 +138,10 @@ Options:
   --inlineframes:on|off     record which template an expansion came from, so a
                             debug build shows template calls as inlined frames
                             (default: off)
+  --warnings:on|off         turn all warnings on or off (default: on)
+  --warning:NAME:on|off     turn one warning on or off: `Deprecated`
+  --warningAsError:NAME:on|off
+                            make a warning an error (default: off)
   --novalidate              skip running the plugin validator on plugin sources
   --verbose                 dump Final IR (and other diagnostics) on contract
                             analysis failures

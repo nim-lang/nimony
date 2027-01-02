@@ -125,8 +125,14 @@ type
     optSize    # --opt:size: -Os
     optSpeed   # --opt:speed: -O3
 
+  WarningKind* = enum
+    NoWarning = ""
+    WarnDeprecated = "Deprecated" ## use of a `.deprecated` symbol
+
   NifConfig* = object
     defines*: seq[string]
+    warningsOff*: set[WarningKind] ## `--warning:NAME:off`, `--warnings:off`
+    warningsAsErrors*: set[WarningKind] ## `--warningAsError:NAME:on`
     mm*: string  ## `--mm:NAME` or `--mm:PATH`: the memory management strategy,
                  ## as `toMM` stores it -- a `normalize`d name for one of the
                  ## strategies under `MmDir`, or the path of a runtime of the
@@ -216,11 +222,21 @@ type
                                  # evaluation this build is for (`semos.runEval`);
                                  # what is built does not depend on it, so it is
                                  # no part of the cache memos (`deps.addFrontendKey`)
+    evaluated*: seq[string] # --evaluated: the nimcaches of the builds waiting
+                            # for this one, whose finished evaluations it can
+                            # take (`semos.reuseEval`); like `evaluating` no
+                            # part of the cache memos
     inlineFrames*: bool  # --inlineframes:on: record which template an expansion
                          # came from, so a debug backend can emit DWARF inlined
                          # frames for it (#1987). Off by default: it costs work
                          # in every template expansion and only a debug build
                          # reads it.
+
+func parseWarningKind*(name: string): WarningKind =
+  ## `NoWarning` if Nimony has no warning of that name.
+  result = NoWarning
+  for k in succ(NoWarning)..high(WarningKind):
+    if cmpIgnoreStyle(name, $k) == 0: result = k
 
 func executableName*(config: NifConfig; name: string; native: bool): string =
   ## The file the backend writes for an executable. nifasm's PE writer always

@@ -89,7 +89,7 @@ func addBytes(dest: var string; src: openArray[char]) {.inline.} =
   if src.len > 0:
     let old = dest.len
     let p = beginStore(dest, old + src.len, old)
-    if p != nil:                         # else out of memory: `dest` is the OOM marker
+    if p != nil:                         # else out of memory: `dest` is now empty
       copyMem(p, addr src[0], src.len)
       endStore(dest, old)
 

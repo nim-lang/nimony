@@ -46,6 +46,12 @@
 ##   A snapshot is a value, not an alias: it survives a later write to the
 ##   symbol that happened to hold those bits at bind time (`var x = 5; var y = x;
 ##   x = 6; use y` → `use 5`).
+## * A parallel `exprOf` tracker snapshots a pure value expression
+##   (`var t = (x & M)`) the same way `addrOf` snapshots a stable address:
+##   a single-read local's initializer is spliced into its one read, so the
+##   inliner's expression temps feed their consumer directly instead of
+##   paying a materialize-and-move. The snapshot dies when any symbol it
+##   reads is written (its `exprDeps`), exactly like an address snapshot.
 ## * An assignment to a local's **storage** invalidates that local as a copy
 ##   (its value changed) and every alias `k` with `copyOf[k] == s`. A
 ##   through-pointer store (`(*p).f = v`) writes the pointee, not `p` — `p` is
@@ -189,34 +195,46 @@ proc isStableAddrExpr(c: Cursor; deps: var seq[SymId]): bool =
   var op = child0(c)
   result = spine(op, deps, false)
 
-proc isPureValueExpr(c: Cursor): bool =
+proc pureValueDeps(c: Cursor; deps: var seq[SymId]): bool =
   ## True for an expression whose evaluation has no effect and cannot fault:
   ## symbols, literals, field reads of named slots, conversions and non-trapping
   ## arithmetic. False for a call, a `deref`/index (may fault), `div`/`mod` (may
   ## trap), a constructor, an `ovf` — anything whose evaluation is itself an
-  ## observable event.
+  ## observable event. The symbols it reads are collected into `deps` (a
+  ## `(dot …)` contributes only its base, a typed op skips its result type, a
+  ## `(suf v "ty")` only its value).
   ##
   ## What it buys: a store of such an expression to a local that nothing reads
   ## can simply be deleted, and so can the local. That is ordinary dead-code
   ## elimination, and it is what the specialized copies of an unswitched loop
   ## need — the temp that fed the hoisted test is still computed once per
   ## iteration and read nowhere, which is most of the cost the unswitch set out
-  ## to remove (`unswitch.nim`).
-  proc walk(n: var Cursor): bool =
+  ## to remove (`unswitch.nim`). And a single-read local bound to one can
+  ## splice it into its read (`exprOf` in `bindCopy`).
+  proc walk(n: var Cursor; deps: var seq[SymId]): bool =
     case n.kind
-    of Symbol, IntLit, UIntLit, FloatLit, CharLit, StrLit:
+    of Symbol:
+      deps.add symId(n)
+      skip n
+      result = true
+    of IntLit, UIntLit, FloatLit, CharLit, StrLit:
       skip n
       result = true
     of TagLit:
       case n.exprKind
-      of TrueC, FalseC, SufC, NilC:
+      of TrueC, FalseC, NilC:
         skip n
         result = true
+      of SufC:
+        result = true
+        n.into:
+          if n.hasMore: result = walk(n, deps)
+          while n.hasMore: skip n
       of NotC, AndC, OrC, EqC, NeqC, LeC, LtC:
         result = true
         n.into:
           while n.hasMore:
-            if not walk(n): result = false
+            if not walk(n, deps): result = false
       of AddC, SubC, MulC, NegC, ShlC, ShrC, BitandC, BitorC, BitxorC, BitnotC,
          ConvC, CastC:
         # all of these carry their result type as the first child
@@ -224,14 +242,14 @@ proc isPureValueExpr(c: Cursor): bool =
         n.into:
           if n.hasMore: skip n
           while n.hasMore:
-            if not walk(n): result = false
+            if not walk(n, deps): result = false
       of DotC:
         # `(dot BASE field depth)` — a field read of a named slot; the base
         # spine must be pure too, the selector and depth are metadata
         result = true
         n.into:
           if n.hasMore:
-            if not walk(n): result = false
+            if not walk(n, deps): result = false
           while n.hasMore: skip n
       else:
         skip n
@@ -240,7 +258,12 @@ proc isPureValueExpr(c: Cursor): bool =
       inc n
       result = false
   var n = c
-  result = walk(n)
+  result = walk(n, deps)
+
+proc isPureValueExpr(c: Cursor): bool =
+  ## The purity half of `pureValueDeps`, for callers that collect no deps.
+  var deps: seq[SymId] = @[]
+  pureValueDeps(c, deps)
 
 # ---- context --------------------------------------------------------------
 
@@ -257,6 +280,9 @@ type
     addrOf: Tracker[SymId, int]        ## p -> (addrPos+1): p holds that stable `(haddr …)`
     addrDeps: Table[int, seq[SymId]]   ## addrPos -> spine symbols the address depends on
     addrDepth: Table[int, int]         ## addrPos -> loop depth of its definition
+    exprOf: Tracker[SymId, int]        ## t -> (exprPos+1): t holds that pure expression
+    exprDeps: Table[int, seq[SymId]]   ## exprPos -> symbols the expression reads
+    exprDepth: Table[int, int]         ## exprPos -> loop depth of its definition
     loopDepth: int                     ## loops enclosing the current position
     pinned: HashSet[SymId]             ## spine symbols a snapshot may splice: never delete
     addrTaken: HashSet[SymId]          ## syms whose address is taken anywhere
@@ -309,6 +335,9 @@ proc createContext(orig: ptr TokenBuf; m: ptr MainModule = nil): Context =
           addrOf: initTracker[SymId, int](),
           addrDeps: initTable[int, seq[SymId]](),
           addrDepth: initTable[int, int](),
+          exprOf: initTracker[SymId, int](),
+          exprDeps: initTable[int, seq[SymId]](),
+          exprDepth: initTable[int, int](),
           pinned: initHashSet[SymId](),
           addrTaken: initHashSet[SymId](),
           stableAT: initHashSet[SymId](),
@@ -354,6 +383,7 @@ proc invalidate(c: var Context; s: SymId) =
   c.copyOf[s] = SymId(0)
   c.litOf[s] = 0
   c.addrOf[s] = 0
+  c.exprOf[s] = 0
   var toClear: seq[SymId] = @[]
   for k, v in c.copyOf.pairs:
     if v == s: toClear.add k
@@ -367,6 +397,13 @@ proc invalidate(c: var Context; s: SymId) =
     if v != 0 and s in c.addrDeps.getOrDefault(v - 1): toClear.add k
   for k in toClear:
     c.addrOf[k] = 0
+  # A snapshotted pure expression recomputes from its symbols' current
+  # values, so a write to any of them kills the snapshot too.
+  toClear.setLen 0
+  for k, v in c.exprOf.pairs:
+    if v != 0 and s in c.exprDeps.getOrDefault(v - 1): toClear.add k
+  for k in toClear:
+    c.exprOf[k] = 0
 
 func isEligible(c: Context; s: SymId): bool {.inline.} =
   ## A local can participate in copy prop when nothing can mutate it behind the
@@ -429,6 +466,7 @@ proc bindCopy(c: var Context; dest: SymId; src: Cursor) =
   ## a symbol copy lasts until either side is assigned.
   if not c.isEligible(dest): return
   c.addrOf[dest] = 0
+  c.exprOf[dest] = 0
   if isLeafLit(src):
     c.litOf[dest] = cursorToPosition(c.orig[], src) + 1
     c.copyOf[dest] = SymId(0)
@@ -472,6 +510,27 @@ proc bindCopy(c: var Context; dest: SymId; src: Cursor) =
         # The spliced copies keep reading the spine symbols, but `useCount`
         # was taken before splicing — never delete their decls.
         for d in deps: c.pinned.incl d
+    # The value-expression sibling of the address snapshot above: a
+    # single-read local bound to a pure expression (`var t = (x shr 2) and
+    # M`, the inliner's expression temps) splices that expression into its
+    # one read. Same discipline as `addrOf`: single use (splicing must not
+    # duplicate the computation), every read symbol eligible (a write the
+    # pass cannot see would stale the snapshot), never the dest itself.
+    if c.addrOf[dest] == 0 and
+       c.useCount.getOrDefault(dest) - c.asgnTargets.getOrDefault(dest) == 1:
+      deps.setLen 0
+      if pureValueDeps(src, deps):
+        var ok = deps.len > 0
+        for d in deps:
+          if d == dest or not c.isEligible(d):
+            ok = false
+            break
+        if ok:
+          let pos = cursorToPosition(c.orig[], src)
+          c.exprOf[dest] = pos + 1
+          c.exprDeps[pos] = deps
+          c.exprDepth[pos] = c.loopDepth
+          for d in deps: c.pinned.incl d
 
 # ---- overwritten field stores ---------------------------------------------
 
@@ -573,26 +632,31 @@ proc trackFieldStores(c: var Context; lhs, rhs: Cursor; asgnPos: int) =
 proc openBranches(c: var Context) =
   forgetFieldStores c
   c.copyOf.openBranches(); c.litOf.openBranches(); c.addrOf.openBranches()
+  c.exprOf.openBranches()
 proc openBranch(c: var Context) =
   forgetFieldStores c
   c.copyOf.openBranch(); c.litOf.openBranch(); c.addrOf.openBranch()
+  c.exprOf.openBranch()
 proc openFinalBranch(c: var Context) =
   forgetFieldStores c
   c.copyOf.openFinalBranch(); c.litOf.openFinalBranch(); c.addrOf.openFinalBranch()
+  c.exprOf.openFinalBranch()
 proc closeBranch(c: var Context) =
   forgetFieldStores c
   c.copyOf.closeBranch(); c.litOf.closeBranch(); c.addrOf.closeBranch()
+  c.exprOf.closeBranch()
 proc closeBranches(c: var Context) =
   forgetFieldStores c
   c.copyOf.closeBranches(); c.litOf.closeBranches(); c.addrOf.closeBranches()
+  c.exprOf.closeBranches()
 proc gotoLabel(c: var Context; L: LabelId) =
   forgetFieldStores c
-  c.copyOf.gotoLabel L; c.litOf.gotoLabel L; c.addrOf.gotoLabel L
+  c.copyOf.gotoLabel L; c.litOf.gotoLabel L; c.addrOf.gotoLabel L; c.exprOf.gotoLabel L
 proc landLabel(c: var Context; L: LabelId) =
-  c.copyOf.landLabel L; c.litOf.landLabel L; c.addrOf.landLabel L
+  c.copyOf.landLabel L; c.litOf.landLabel L; c.addrOf.landLabel L; c.exprOf.landLabel L
 proc clearAll(c: var Context) =
   forgetFieldStores c
-  c.copyOf.clearAll(); c.litOf.clearAll(); c.addrOf.clearAll()
+  c.copyOf.clearAll(); c.litOf.clearAll(); c.addrOf.clearAll(); c.exprOf.clearAll()
 
 # ---- substitution synthesis -----------------------------------------------
 
@@ -629,6 +693,8 @@ proc trySubstitute(c: var Context; n: Cursor; derefBase = false) =
   if lp == 0: lp = c.litOf[root]
   var ap = c.addrOf[s]
   if ap == 0: ap = c.addrOf[root]
+  var ep = c.exprOf[s]
+  if ep == 0: ep = c.exprOf[root]
   if lp != 0:
     substituteLit(c, n, lp - 1)
   elif ap != 0:
@@ -640,6 +706,15 @@ proc trySubstitute(c: var Context; n: Cursor; derefBase = false) =
     # Otherwise the use stays as it is. Falling through to the symbol copy
     # would rename it to the snapshot's own binding — a read `useCount` never
     # saw, of a decl the deletion pass then considers dead.
+  elif ep != 0:
+    # A snapshotted pure expression: splice it at its one read, at the loop
+    # depth it was defined at (deeper would recompute it per iteration).
+    # Recorded as a non-fold splice like the address case: it pays only
+    # when it lets the binding go.
+    if c.loopDepth <= c.exprDepth.getOrDefault(ep - 1):
+      let holder = if c.exprOf[s] != 0: s else: root
+      c.nonFoldSplices.mgetOrPut(holder, @[]).add cursorToPosition(c.orig[], n)
+      substituteLit(c, n, ep - 1)   # splices the whole expression subtree
   elif root != s:
     substituteSym(c, n, root)
 
@@ -974,6 +1049,12 @@ proc trLab(c: var Context; n: var Cursor) =
         if d in c.closedLocals: stale.add k
     for k in stale:
       c.addrOf[k] = 0
+    stale.setLen 0
+    for k, v in c.exprOf.pairs:
+      for d in c.exprDeps.getOrDefault(v - 1):
+        if d in c.closedLocals: stale.add k
+    for k in stale:
+      c.exprOf[k] = 0
   skip n
 
 proc trBreakOrRet(c: var Context; n: var Cursor) =
@@ -1960,6 +2041,41 @@ when isMainModule:
       "(stmts (var :ai.0.M . (i 64) (call f.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
       "(var :i.0.M . (i 64) (add (i 64) ai.0.M j.0.M)) " &
       "(asgn (pat p.0.M i.0.M) 1) (asgn (pat q.0.M i.0.M) 2))")
+
+  block pure_expr_single_use_spliced:
+    # The inliner's expression temps: bound to pure non-affine expressions
+    # and read once, so each folds into its consumer instead of paying a
+    # materialize-and-move.
+    chk(
+      "(stmts (var :x.0.M . (i 64) (call f.0.M)) " &
+      "(var :a.0.M . (i 64) (bitand (i 64) x.0.M 255)) " &
+      "(var :b.0.M . (i 64) (bitand (i 64) (shr (i 64) x.0.M 2) 255)) " &
+      "(call use.0.M (add (i 64) a.0.M b.0.M)))",
+      "(stmts (var :x.0.M . (i 64) (call f.0.M)) " &
+      "(call use.0.M (add (i 64) (bitand (i 64) x.0.M 255) " &
+      "(bitand (i 64) (shr (i 64) x.0.M 2) 255))))")
+
+  block pure_expr_dep_write_blocks:
+    # A dependency rewritten between binding and use recomputes to a
+    # different value: the snapshot dies with the write.
+    assertUnchanged(
+      "(stmts (var :x.0.M . (i 64) (call f.0.M)) " &
+      "(var :a.0.M . (i 64) (bitand (i 64) x.0.M 255)) " &
+      "(asgn x.0.M (call g.0.M)) " &
+      "(call use.0.M a.0.M))")
+
+  block pure_expr_two_uses_kept:
+    # Read twice: splicing would compute the expression twice.
+    assertUnchanged(
+      "(stmts (var :x.0.M . (i 64) (call f.0.M)) " &
+      "(var :a.0.M . (i 64) (bitand (i 64) x.0.M 255)) " &
+      "(call use.0.M a.0.M) (call use.0.M a.0.M))")
+
+  block pure_expr_impure_init_kept:
+    # A deref may fault: not a pure value expression, never spliced.
+    assertUnchanged(
+      "(stmts (var :a.0.M . (i 64) (deref p.0.M)) " &
+      "(call use.0.M a.0.M))")
 
   block value_of_closed_scope_does_not_cross_label:
     assertUnchanged(

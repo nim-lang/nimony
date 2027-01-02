@@ -3,3 +3,6 @@ specific Foo[T]
 broad ptr
 ptr
 specific ptr Foo[T]
+0 plain
+generic int generic
+0

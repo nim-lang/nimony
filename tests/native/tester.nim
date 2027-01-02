@@ -10,6 +10,7 @@ from "../../src/lib/platform" import nil
 import "../../src/nifasm/arm64/encoder"
 import "../../src/nifasm/core/buffers"
 import "../../src/nifasm/image/macho"
+from "../../src/nifasm/image/elf" import Elf64_Ehdr, Elf64_Phdr, PF_W
 
 const
   runTimeoutMs = 30_000
@@ -492,12 +493,29 @@ proc arkhamBssZeroTailTests() =
     exec quoteShell(arkham) & " -a:" & arch & " -o:" & quoteShell(asmNif) & " " &
          quoteShell("tests" / "native" / "arkham" / "bss_zero_tail" / "bss_zero_tail.c.nif")
     exec quoteShell(nifasm) & " -o:" & quoteShell(exe) & " " & quoteShell(asmNif)
-    let size = getFileSize(exe)
-    if size > 64 * 1024:
-      quit "FAILURE arkham bss zero tail (" & arch & "): the image is " & $size &
-           " bytes; the zero arena went to disk"
-    when defined(linux) and defined(amd64):
-      if arch == "x64":
+    # Check the segments even on a 4 KiB host. On a 16 or 64 KiB Linux/arm64
+    # kernel a 4 KiB boundary can put writable data on the entry point's page.
+    let page = if arch == "linux_arm64": 65536'u64 else: 4096'u64
+    let image = newFileStream(exe, fmRead)
+    var header: Elf64_Ehdr
+    image.read(header)
+    image.setPosition(int(header.e_phoff))
+    var sawData = false
+    for i in 0 ..< int(header.e_phnum):
+      var ph: Elf64_Phdr
+      image.read(ph)
+      if ph.p_align != page or ph.p_offset mod page != 0 or ph.p_vaddr mod page != 0:
+        quit "FAILURE arkham ELF (" & arch & "): misaligned segment " & $i
+      if (ph.p_flags and PF_W) != 0:
+        # Only the initialized global goes to disk. Segment padding can itself
+        # exceed 64 KiB, so measure the data directly.
+        if ph.p_filesz != 8 or ph.p_memsz < 1024 * 1024 + 8:
+          quit "FAILURE arkham bss zero tail (" & arch & "): unexpected data sizes"
+        sawData = true
+    image.close()
+    if not sawData: quit "FAILURE arkham ELF (" & arch & "): missing data segment"
+    when defined(linux) and (defined(amd64) or defined(arm64)):
+      if arch == (when defined(arm64): "linux_arm64" else: "x64"):
         let (po, pc) = runProgram(exe)
         if pc != 43:
           quit "FAILURE arkham bss zero tail: exit code 43 expected, got " & $pc & "\n" & po
@@ -980,13 +998,18 @@ proc arkhamTests(arch = (when defined(macosx): "arm64" else: "x64");
     inc total
     let stem = file[0 ..< file.len - ".c.nif".len]
     let known = name in arkhamKnownUnsupported
+    let extArgs = if name == "intrinsics_x64" and arch == "x64":
+                    " --cpuExtension:popcnt"
+                  elif name == "x64_vec256_spill" and arch == "x64":
+                    " --cpuExtension:avx2 --cpuExtension:fma"
+                  else: ""
     let asmNif = workDir / (name & ".asm.nif")
     let exe = workDir / (name & ".out")
     template tolerate(what, output: string) =
       ## A failure of a known-unsupported test is expected; anything else is fatal.
       if known: inc skipped; continue
       quit "FAILURE " & what & " " & file & "\n" & output
-    let (ao, ac) = execCmdEx(quoteShell(arkham) & " -a:" & arch & " -o:" &
+    let (ao, ac) = execCmdEx(quoteShell(arkham) & " -a:" & arch & extArgs & " -o:" &
                              quoteShell(asmNif) & " " & quoteShell(file))
     if ac != 0: tolerate("arkham (codegen)", ao)
     let (no, nc) = execCmdEx(quoteShell(nifasm) & " -o:" & quoteShell(exe) & " " &
@@ -1159,9 +1182,14 @@ proc arkhamStressTests(arch: string; runner = ""; skip: seq[string] = @[];
     let stem = file[0 ..< file.len - ".c.nif".len]
     let asmNif = workDir / (name & ".stress.nif")
     let exe = workDir / (name & ".stress.out")
+    let extArgs = if name == "intrinsics_x64" and arch == "x64":
+                    " --cpuExtension:popcnt"
+                  elif name == "x64_vec256_spill" and arch == "x64":
+                    " --cpuExtension:avx2 --cpuExtension:fma"
+                  else: ""
     var failed = ""
     block run:
-      let (ao, ac) = execCmdEx(quoteShell(arkham) & " -a:" & arch & " -o:" &
+      let (ao, ac) = execCmdEx(quoteShell(arkham) & " -a:" & arch & extArgs & " -o:" &
                                quoteShell(asmNif) & " " & quoteShell(file))
       if ac != 0:
         failed = "codegen: " & ao.splitLines[^2 .. ^1].join(" ").strip; break run
@@ -1426,6 +1454,10 @@ proc deadImportTests() =
 
 deadImportTests()
 
+# The programs under tests/nimony print the same when a loop stays scalar. These
+# self-tests check that the vectorizer rewrites it, for every vector target.
+exec "nim c -r --hints:off -o:tests/native/bin/optdriver src/lengc/shoggoth/optdriver.nim"
+
 when defined(macosx):
   exec "nim c -r src/nifasm/nifasm tests/native/hello_darwin.nif"
   exec "tests/native/hello_darwin"
@@ -1449,6 +1481,8 @@ elif defined(windows):
   exec "nim c -r src/nifasm/nifasm tests/native/hello_win64.nif"
   execRun("tests" / "native" / "hello_win64.exe")
 
+# What is behind a pointer or in a signature may name the type that holds it.
+exec "nim c -r src/nifasm/nifasm tests/native/type_behind_pointer.nif"
 exec "nim c -r src/nifasm/nifasm tests/native/hello.nif"
 exec "nim c -r src/nifasm/nifasm tests/native/thread_local_tls.nif"
 exec "nim c -r src/nifasm/nifasm tests/native/thread_local_switch.nif"
@@ -1596,6 +1630,9 @@ execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_prefetch_reg.nif"
 execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_clflush_reg.nif", "clflush operand must be a memory operand")
 # x86-64 ALU instructions have no 64-bit immediate form.
 execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_alu_imm64.nif", "Immediate too large (must fit in 32 bits)")
+# A type that stores itself by value has no size.
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/type_contains_itself.nif", "type contains itself by value")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/type_alias_cycle.nif", "type contains itself by value")
 # AArch64 register-binding checks (mirror the x64 binding guards above): a second
 # `(var)` on a still-bound x-register EVICTS the first — so its name is gone — and a
 # raw `(xN)` use of a bound register is rejected.
@@ -3279,7 +3316,7 @@ when defined(linux):
 when defined(linux) or defined(windows):
   arkhamWinCrtTests()
 
-# Runs the image only on x86-64 Linux; elsewhere it checks it.
+# Run the matching image on Linux and inspect both ELF targets everywhere.
 arkhamBssZeroTailTests()
 arkhamFreestandingTests()
 

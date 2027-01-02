@@ -23,7 +23,7 @@ include ".." / lib / compat2
 import ".." / lib / [symparser, intrinsics]
 import nimony_model, builtintypes, decls, asthelpers, programs,
   magics, nifconfig, semdata, sembasics,
-  semchecks, semconst, semos, renderer, features, pragmacanon, identstyle,
+  semchecks, semwarnings, semconst, semos, renderer, features, pragmacanon, identstyle,
   symtabs, typeprops, semuntyped
 
 # --- thin shims forwarding into the sem core via SemContext callbacks ---
@@ -441,11 +441,22 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
   of NodeclP, SelectanyP, ThreadvarP, GlobalP, DiscardableP, NoreturnP, BorrowP,
      NoSideEffectP, NodestroyP, BycopyP, ByrefP, InlineP, NoinlineP,
      AlwaysInlineP, NoinitP,
-     InjectP, GensymP, DirtyP, UntypedP, SideEffectP, BaseP, ClosureP, PassiveP, IncompleteStructP,
+     InjectP, GensymP, DirtyP, UntypedP, SideEffectP, BaseP, ClosureP, PassiveP,
      SyncP:
     crucial.flags.incl pk
     dest.addParLe(pk, n.info)
     dest.addParRi()
+    toPragmaArgs()
+  of IncompleteStructP:
+    # The C compiler knows the fields the declaration leaves out; arkham lays
+    # the object out itself, so it would get the size and the offsets wrong.
+    if c.g.config.isDefined("nimNativeBackend"):
+      buildErr c, dest, n.info, "`incompleteStruct` is not supported by the native backend; " &
+        "declare all fields of the C struct or use it only through a pointer"
+    else:
+      crucial.flags.incl pk
+      dest.addParLe(pk, n.info)
+      dest.addParRi()
     toPragmaArgs()
   of EstablishesBorrowP:
     # Declares that the result borrows from the first parameter. The borrow
@@ -498,14 +509,21 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       dest.addParRi()
     toPragmaArgs()
   of RequiresP, EnsuresP:
-    crucial.flags.incl pk
-    dest.addParLe(pk, n.info)
-    toPragmaArgs()
-    if hasParRi and n.hasMore:
-      semProposition c, dest, n, pk
+    if kind in {TemplateY, MacroY}:
+      # Templates and macros are gone after sem; those pragmas don't apply.
+      buildErr c, dest, n.info, "`" & $pk & "` pragma is not allowed on templates and macros"
+      toPragmaArgs()
+      if hasParRi:
+        while n.hasMore: skip n
     else:
-      buildErr c, dest, n.info, "`requires`/`ensures` pragma takes a bool expression"
-    dest.addParRi()
+      crucial.flags.incl pk
+      dest.addParLe(pk, n.info)
+      toPragmaArgs()
+      if hasParRi and n.hasMore:
+        semProposition c, dest, n, pk
+      else:
+        buildErr c, dest, n.info, "`requires`/`ensures` pragma takes a bool expression"
+      dest.addParRi()
   of TagsP:
     dest.addParLe(pk, n.info)
     toPragmaArgs()
@@ -748,7 +766,10 @@ proc semPragmas*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: 
         # Of a proc type's pragmas only `raises`, `closure` and `passive` are
         # part of the type; a pushed calling convention is for the routines
         # of the section, never for a proc type (as in Nim 2).
-        if (forProcType and pk notin {RaisesP, ClosureP, PassiveP}) or
+        # A `warning[Name]: off` is for the code of the section, not a pragma of
+        # its declarations.
+        if (n2.substructureKind == KvU and isWarningSwitch(n2.childCursor)) or
+            (forProcType and pk notin {RaisesP, ClosureP, PassiveP}) or
             (routineLocal and pk in {ImportcP, ImportcppP, ImportjsP, ExportcP,
                                      HeaderP, DynlibP, NodeclP}) or
             checkedPragmas.isChecked(n2, kind):
@@ -1295,7 +1316,8 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
       closePragmaLine()
   if it.n.pragmaKind != InvariantP: loopHead = false
   if c.phase == SemcheckSignatures and not isPragmaBlock and
-      it.n.pragmaKind in {CompileP, LinkP, PassCP, PassLP, ErrorP, PluginP, EmitP}:
+      (it.n.pragmaKind in {CompileP, LinkP, PassCP, PassLP, ErrorP, PluginP, EmitP} or
+       isWarningSwitch(it.n)):
     # A toplevel pragma line is checked in both phases, so one with an effect
     # on the module must take it in one of them, the bodies phase:
     # `compile`, `link`, `passC`, `passL` and `error` evaluate their arguments
@@ -1304,7 +1326,8 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
     # back as an expression statement). A module `plugin` queues its run, and
     # queuing it in both phases ran it twice, the second time on its own
     # output. An `emit` may name a toplevel let/var, which is only declared
-    # in the bodies phase. Re-emit the line for `SemcheckBodies`.
+    # in the bodies phase. A `warning[Name]: off` counts for the uses in the
+    # bodies. Re-emit the line for `SemcheckBodies`.
     dest.addParLe PragmasS, it.n.info
     if hasScope:
       var line = start
@@ -1504,6 +1527,7 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
         buf.addSubtree n
         skip n
       # no closing sentinel: consumers iterate with `hasMore`
+      if c.phase == SemcheckBodies: pushWarnings c, beginRead(buf)
       c.pragmaStack.add buf
     # semcheck push/pop pragmas in both SemcheckSignatures and SemcheckBodies phases
     # so that pushed pragmas works for both procs and variables
@@ -1521,6 +1545,7 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
     else:
       buildErr c, dest, it.n.info, "{.pop.} without a corresponding {.push.}"
     if c.phase == SemcheckBodies:
+      popWarnings c, it.n.info
       inc it.n
     else:
       dest.addParLe PragmasS, it.n.info
@@ -1606,6 +1631,10 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
       dest.addParRi()
       closePragmaLine()
       producesVoid c, dest, info, it.typ
+    elif hasScope and isWarningSwitch(it.n):
+      if not switchWarning(c, it.n):
+        buildErr c, dest, it.n.info, "expected `warning[Name]: on` or `off`"
+      closePragmaLine()
     else:
       buildErr c, dest, it.n.info, "unsupported pragma", it.n
       skip it.n

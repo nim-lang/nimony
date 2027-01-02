@@ -1,0 +1,83 @@
+(.nif27)
+(stmts
+ (type :In.0 .
+  (object .
+   (fld :p.0 . (i 32))
+   (fld :q.0 . (i 32))))
+ (type :Base.0 .
+  (object .
+   (fld :a.0 . (i 32))
+   (fld :n.0 . In.0)))
+ (type :Mid.0 .
+  (object Base.0
+   (fld :m.0 . (i 32))))
+ (type :Der.0 .
+  (object Mid.0
+   (fld :x.0 . (i 32))
+   (fld :y.0 . (i 32))))
+ (type :Holder.0 .
+  (object .
+   (fld :pre.0 . (i 32))
+   (fld :f.0 . Base.0)
+   (fld :post.0 . (i 32))))
+ (type :Arr.0 . (array Base.0 3))
+ (gvar :gd.0 . Der.0 .)
+ (gvar :gb.0 . Base.0 .)
+ (gvar :guard.0 . (i 32) 1)
+ (gvar :gh.0 . Holder.0 .)
+ (gvar :ga.0 . Arr.0 .)
+ (proc :exit.0
+  (params
+   (param :code.0 . (i 32))) .
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :mk.0
+  (params) Mid.0 .
+  (stmts
+   (ret (oconstr Mid.0 (kv a.0 2) (kv n.0 (oconstr In.0 (kv p.0 2) (kv q.0 2))) (kv m.0 100)))))
+ (proc :bsum.0
+  (params
+   (param :b.0 . (ptr Base.0)))
+  (i 32) .
+  (stmts
+   (ret (add (i 32) (dot (deref b.0) a.0 0) (add (i 32) (dot (dot (deref b.0) n.0 0) p.0 0) (dot (dot (deref b.0) n.0 0) q.0 0))))))
+ (proc :viaPtr.0
+  (params
+   (param :b.0 . (ptr Base.0))
+   (param :d.0 . (ptr Der.0))) . .
+  (stmts
+   (asgn (deref b.0) (baseobj Base.0 2 (deref d.0)))))
+ (proc :main.0
+  (params) (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :r.0 . (i 32) 0)
+   (var :i.0 . (i 32) 1)
+   (asgn gd.0 (oconstr Der.0 (kv a.0 1) (kv n.0 (oconstr In.0 (kv p.0 1) (kv q.0 1))) (kv m.0 100) (kv x.0 100) (kv y.0 100)))
+   (asgn gh.0 (oconstr Holder.0 (kv pre.0 1) (kv f.0 (oconstr Base.0 (kv a.0 0) (kv n.0 (oconstr In.0 (kv p.0 0) (kv q.0 0))))) (kv post.0 1)))
+   (asgn ga.0 (aconstr Arr.0 (oconstr Base.0 (kv a.0 1) (kv n.0 (oconstr In.0 (kv p.0 1) (kv q.0 1)))) (oconstr Base.0 (kv a.0 0) (kv n.0 (oconstr In.0 (kv p.0 0) (kv q.0 0)))) (oconstr Base.0 (kv a.0 1) (kv n.0 (oconstr In.0 (kv p.0 1) (kv q.0 1))))))
+   (asgn gb.0 (baseobj Base.0 2 gd.0))
+   (asgn r.0 (add (i 32) r.0 (call bsum.0 (addr gb.0))))
+   (asgn gb.0 (baseobj Base.0 1 (call mk.0)))
+   (asgn r.0 (add (i 32) r.0 (call bsum.0 (addr gb.0))))
+   (asgn gb.0 (baseobj Base.0 2 (oconstr Der.0 (kv a.0 3) (kv n.0 (oconstr In.0 (kv p.0 3) (kv q.0 3))) (kv m.0 100) (kv x.0 100) (kv y.0 100))))
+   (asgn r.0 (add (i 32) r.0 (call bsum.0 (addr gb.0))))
+   (var :l.0 . Der.0 (oconstr Der.0 (kv a.0 4) (kv n.0 (oconstr In.0 (kv p.0 4) (kv q.0 4))) (kv m.0 100) (kv x.0 100) (kv y.0 100)))
+   (asgn gb.0 (baseobj Base.0 2 l.0))
+   (asgn r.0 (add (i 32) r.0 (call bsum.0 (addr gb.0))))
+   (asgn (dot gh.0 f.0 0) (baseobj Base.0 2 gd.0))
+   (asgn r.0 (add (i 32) r.0 (call bsum.0 (addr (dot gh.0 f.0 0)))))
+   (asgn (at ga.0 i.0) (baseobj Base.0 1 (call mk.0)))
+   (asgn r.0 (add (i 32) r.0 (call bsum.0 (addr (at ga.0 i.0)))))
+   (var :lb.0 . Base.0 (baseobj Base.0 2 gd.0))
+   (asgn r.0 (add (i 32) r.0 (call bsum.0 (addr lb.0))))
+   (call viaPtr.0 (addr lb.0) (addr l.0))
+   (asgn r.0 (add (i 32) r.0 (call bsum.0 (addr lb.0))))
+   (asgn r.0 (add (i 32) r.0 (call bsum.0 (addr (at ga.0 0)))))
+   (asgn r.0 (add (i 32) r.0 (call bsum.0 (addr (at ga.0 2)))))
+   (asgn r.0 (add (i 32) r.0 guard.0))
+   (asgn r.0 (add (i 32) r.0 (dot gh.0 pre.0 0)))
+   (asgn r.0 (add (i 32) r.0 (dot gh.0 post.0 0)))
+   (call exit.0 r.0))))

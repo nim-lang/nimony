@@ -159,7 +159,13 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
   var code = a.buf.data
   let baseAddr = a.target.elfBase
   let headersSize = ElfHeadersSize
-  let pageSize = 0x1000.uint64
+  # Linux/arm64 kernels use 4, 16 or 64 KiB pages. Keep LOADs with different
+  # permissions on separate pages even when cross-compiling on a 4 KiB host.
+  # An explicit --image-base can limit the alignment of the first LOAD.
+  var pageSize = 0x1000'u64
+  if a.target.cpu == Cpu.Arm64 and a.target.os == TargetOS.Linux:
+    if (baseAddr and 0xFFFF'u64) == 0: pageSize = 0x10000'u64
+    elif (baseAddr and 0x3FFF'u64) == 0: pageSize = 0x4000'u64
 
   # Calculate addresses and sizes
   # The LOAD segment must start at file offset 0 to include headers
@@ -377,16 +383,16 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
   let ehVaddr = bssVaddr + bssAlignedSize
 
   var textPhdr = initPhdr(textOffset, textVaddr, textMemSize, textMemSize,
-                          PF_R or PF_X)
+                          PF_R or PF_X, pageSize)
   # `memsz > filesz` is the bss zero-fill tail; the segment is writable, so the kernel
   # accepts it.
   var bssPhdr = initPhdr(textMemSize, bssVaddr, bssFileSz, bssAlignedSize,
-                         PF_R or PF_W)
+                         PF_R or PF_W, pageSize)
   # Kept empty (filesz = memsz = 0) when there is no debug info: a PT_LOAD the kernel
   # ignores, so `e_phnum` — and with it `headersSize` — stays constant either way.
   var ehPhdr =
-    if ehSize > 0: initPhdr(ehSegOff, ehVaddr, ehSize, ehSize, PF_R)
-    else: initPhdr(0'u64, ehVaddr, 0'u64, 0'u64, PF_R)
+    if ehSize > 0: initPhdr(ehSegOff, ehVaddr, ehSize, ehSize, PF_R, pageSize)
+    else: initPhdr(0'u64, ehVaddr, 0'u64, 0'u64, PF_R, pageSize)
 
   var f = newFileStream(outfile, fmWrite)
   defer: f.close()

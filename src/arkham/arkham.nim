@@ -170,11 +170,11 @@ proc run(input, output, arch: string; board: layout.Layout; crt: bool;
   let tags = createLengTagPool()
   var buf = parseFromFile(input, sharedTags = tags)
   let code = case arch
-             of "x64", "x86_64", "amd64": generateX64(buf, input, tags, crtEntry = crt, facts = facts, strict = strict)
-             of "win_x64", "windows_x64": generateX64(buf, input, tags, windows = true, crtEntry = crt, facts = facts, strict = strict)
-             of "freebsd_x64": generateX64(buf, input, tags, crtEntry = crt, freebsd = true, facts = facts, strict = strict)
-             of "efi_x64": generateX64(buf, input, tags, efi = true, facts = facts, strict = strict)
-             of "elf_x64": generateX64(buf, input, tags, freestanding = true, facts = facts, strict = strict)
+             of "x64", "x86_64", "amd64": generateX64(buf, input, tags, crtEntry = crt, facts = facts, strict = strict, extensions = extensions)
+             of "win_x64", "windows_x64": generateX64(buf, input, tags, windows = true, crtEntry = crt, facts = facts, strict = strict, extensions = extensions)
+             of "freebsd_x64": generateX64(buf, input, tags, crtEntry = crt, freebsd = true, facts = facts, strict = strict, extensions = extensions)
+             of "efi_x64": generateX64(buf, input, tags, efi = true, facts = facts, strict = strict, extensions = extensions)
+             of "elf_x64": generateX64(buf, input, tags, freestanding = true, facts = facts, strict = strict, extensions = extensions)
              of "arm64", "aarch64", "": generateA64(buf, input, tags, facts = facts, strict = strict)
              of "linux_arm64", "linux_aarch64": generateA64(buf, input, tags, linux = true, crtEntry = crt, facts = facts, strict = strict)
              of "cortex_m", "cortexm", "thumbm":

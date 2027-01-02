@@ -774,6 +774,37 @@ proc incrementalTests*() =
       expect mainDirs.len == 1,
              "eval-pair: backend directories " & $mainDirs & " (expected the main module's alone)"
 
+  # Phase 17b: a chain of modules with an evaluated constant each. The build
+  # of an evaluation's program semchecks the modules below it again, but takes
+  # their constants from the build around it (`semos.reuseEval`): one program
+  # per constant, not 2^n for the chain (nim-lang/nimony#3810). An edit at the
+  # bottom must still reach the top.
+  block:
+    inc phases
+    let root = absolutePath("nimcache" / "incremental-evalchain")
+    removeDir root
+    createDir root
+    let m0 = "func f0(x: int): int = x\nconst c0* = f0(1)\n"
+    writeFile root / "m0.nim", m0
+    writeFile root / "m1.nim", "import m0\nfunc f1(x: int): int = x + c0\nconst c1* = f1(2)\n"
+    writeFile root / "m2.nim", "import m1\nfunc f2(x: int): int = x + c1\nconst c2* = f2(3)\n"
+    writeFile root / "app.nim", "import std/syncio, m2\necho \"evalchain \", c2\n"
+    let cmd = absolutePath(nimony).quoteShell & " c -r --silentMake --nimcache:cache app.nim"
+    for (label, source, value) in [
+        ("eval-chain", m0, 6),
+        ("eval-chain-edited", m0.replace("int = x", "int = x + 10"), 16)]:
+      writeFile root / "m0.nim", source
+      let (output, ec) = execCmdEx(cmd, workingDir = root)
+      if ec != 0:
+        failures.add label & ": compile failed: " & output.strip
+        break
+      expect output.contains("evalchain " & $value),
+             label & ": expected 'evalchain " & $value & "', got: " & output.strip
+      var programs = 0
+      for f in walkDirRec(root / "cache"):
+        if f.endsWith(".out.nif") and ".eval" in f: inc programs
+      expect programs == 3, label & ": " & $programs & " evaluation programs (expected 3)"
+
   # Phase 18: builds started from different directories share a stdlib
   # cache, so nothing stored in it may depend on the directory of the build
   # that wrote it. `--stdcache` gives each step a stdlib cache root of its

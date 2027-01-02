@@ -160,6 +160,9 @@ type
     rootScope*: Scope    # Module/global scope; foreign symbols are defined here so
                         # they persist past the proc that first referenced them
                         # (processReachableSymbols looks them up to emit bodies).
+    typesBeingRead*: int # nesting depth of `resolveTypeDecl`
+    behind*: seq[(Type, Cursor)] # pointers and proc types met meanwhile, and where
+                        # their pointee or signature is spelled out
     buf*: relocs.Buffer  # Code buffer (.text section) for x64
     bssBuf*: relocs.Buffer  # BSS buffer (.bss section) for zero-initialized global variables
     target*: Target      # set by `(arch …)`, which precedes every declaration

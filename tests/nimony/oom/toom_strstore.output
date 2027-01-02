@@ -1,3 +1,4 @@
+empty: false
 addInt: true true 600000
 beginStore: true true 600000
 []=: true true src a 600000

@@ -1680,35 +1680,6 @@ proc genAggrInPlace*(g: var CodeGen; c: Cursor; p: Reg) =
   else:
     raiseAssert "arkham " & g.md.targetName & ": in-place aggregate build of " & $x.exprKind
 
-proc genBaseobj*(g: var CodeGen; c: Cursor; dst: Location) =
-  ## `(baseobj BaseType depth value)` — an object→base up-conversion (slicing). The base
-  ## sub-object is laid out FIRST (offset 0), so the base view is the value's prefix: build
-  ## the (derived) `value` into a synthetic temp, then copy the BaseType fields into the
-  ## aggregate destination `dst`. Mirror of the x64 path (a64 copies field-by-field).
-  assert dst.kind == NamedStack, "arkham a64n: baseobj into " & $dst.kind
-  var cc = c
-  cc.into:
-    let baseTy = cc; skip cc                              # base type (a Symbol)
-    skip cc                                               # depth — ignored
-    let valC = cc
-    let pos = g.posOf(valC)
-    let derivedTy = g.getType(valC)
-    let dtmp = g.lengSym(synth("botmp") & $pos & ".0")
-    g.emTypedStackVar(dtmp, derivedTy)
-    g.varType[dtmp] = derivedTy.symId
-    g.genStore(valC, namedStackLoc(dtmp, g.exprSlot(valC)))   # build derived
-    # The base view is the derived value's PREFIX (base fields first, offset 0), so a
-    # flat copy of `sizeof(BaseType)` bytes is exact — and unlike a per-field copy it
-    # stays correct when a base field is itself an aggregate.
-    g.withBridges(bdTwoInRegs, "a `baseobj` prefix copy"):
-      let dptr = g.takeBridge()
-      g.ab.tree LeaA64: (g.emReg dptr; g.ab.sym dst.name)
-      let tmp = g.takeBridge(avoid = dptr)
-      g.flatCopyToPtr(dtmp, aggrByteSize(g.prog, baseTy.symId), dptr, tmp)
-      g.dropBridge tmp
-      g.dropBridge dptr
-    while cc.hasMore: skip cc
-
 proc aggrAddrLoc*(g: var CodeGen; loc: Location; dest: Reg) =
   ## Address of an aggregate DESTINATION location into the (bound) `dest` — the dst twin
   ## of `aggrAddrInto`.
@@ -1838,6 +1809,28 @@ proc genAggrCopyStore*(g: var CodeGen; rhs: Cursor; dst: Location; size: int;
   g.unbindTemp(a1); g.unbindTemp(a0)
   g.freeVal(h1); g.freeVal(h0)
 
+proc genBaseobj(g: var CodeGen; c: Cursor; dst: Location; size: int) =
+  ## `(baseobj BaseType depth value)` — an object→base up-conversion (slicing). The base
+  ## sub-object is laid out FIRST (offset 0), so the base view is the value's prefix: build
+  ## the (derived) `value` into a synthetic temp, then copy the `size` bytes of BaseType
+  ## into `dst`. Mirror of the x64 path.
+  var valC = sub(c)
+  skip valC                                             # the base type
+  skip valC                                             # depth
+  if isAggrCopySrc(valC) and
+     (valC.kind != Symbol or g.plan.homeOfSym(valC.symId).kind != InRegPair):
+    # Already in memory: copy its prefix from there (it may be too big for a slot).
+    # The source is `c`, not `valC`: a register-pair `dst` takes its word count from
+    # the source's type. A register-pair source has no address, so it needs the temp.
+    g.genAggrCopyStore(c, dst, size)
+    return
+  let dtmp = g.lengSym(synth("botmp") & $g.posOf(valC) & ".0")
+  let derivedTy = g.getType(valC)
+  g.emTypedStackVar(dtmp, derivedTy)
+  g.varType[dtmp] = derivedTy.symId
+  g.genStore(valC, namedStackLoc(dtmp, g.exprSlot(valC)))   # build derived
+  g.genAggrCopyStore(c, dst, size, srcSlot = dtmp)
+
 proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
   ## The general destination-passing store: emit `rhs` so its value lands at `dst`. An
   ## aggregate COPY goes through the ONE `genAggrCopyStore`; constructors/calls/baseobj
@@ -1862,6 +1855,9 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
   let (dstAggr, aggrSize) = g.dstAggrInfo(dst)
   if dstAggr and isAggrCopySrc(rhs):                         # the ONE whole-aggregate copy path
     g.genAggrCopyStore(rhs, dst, aggrSize)
+    return
+  if dstAggr and rhs.kind == TagLit and rhs.exprKind == BaseobjC:
+    g.genBaseobj(rhs, dst, aggrSize)                     # object→base slice
     return
   if dstAggr and rhs.kind == TagLit and rhs.exprKind in {OconstrC, AconstrC} and
      constrReadsDst(rhs, dst, ordered = constrIsOrdered(g.prog, rhs)):
@@ -1905,8 +1901,6 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
         var d = dontCare
         g.emitCall(rhs, d)                               # ≤16B result in x0:x1
         g.regsToStruct(dstVar, tn, 0)
-    elif rhs.kind == TagLit and rhs.exprKind == BaseobjC:
-      g.genBaseobj(rhs, dst)                               # object→base slice
     else: raiseAssert "arkham a64n: aggregate store rhs " & $rhs.exprKind
   elif dst.kind in {Glob, Tvar} and dst.typ.kind == AMem:
     # Aggregate store into a GLOBAL or a THREADVAR: address it into a pointer scratch
@@ -2336,6 +2330,10 @@ proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
         sz = typeSizeAlign(g.prog, t)[0].int64
         while t.hasMore: skip t
       g.emitLeafImm(dest, immLoc(sz, ScalarSlot))
+    of OvfC:
+      # The `keepovf` predicate is only read by `emitCond`, the branch right after it.
+      raiseAssert "arkham a64n: (ovf) is only valid as an if/ite condition right after keepovf, in proc " &
+        g.curProcName
     else: raiseAssert "arkham a64n: emitValue(fused) expr " & $c.exprKind
   else: raiseAssert "arkham a64n: emitValue(fused) kind " & $c.kind
 
@@ -4699,7 +4697,7 @@ when declared(FldrqOp):
     when declared(VpairOp): {VpairOp, VpadalOp, Vaddv32Op, VzeroOp}
     else: {}
   const Sum64Ops: set[IntrinsicOp] =
-    when declared(Vadd64Op): {Vadd64Op, Vhadd64Op, VdupiOp}
+    when declared(VaddiOp): {VaddiOp, Vhadd64Op, VdupiOp}
     else: {}
   const VecOps = FloatVecOps + IntSumOps + Sum64Ops
 
@@ -4717,11 +4715,13 @@ when declared(FldrqOp):
                 "` has no SIMD register home"
     result = home.f
 
-  proc vecLaneBits(g: var CodeGen; a: Cursor): int =
+  proc vecLaneBits(g: var CodeGen; a: Cursor; isInt = false): int =
     ## The trailing lane-width knob: an int LITERAL, read here and folded into the
     ## emitted instruction — never evaluated into a register (see `ptLaneBits`).
-    if a.kind != IntLit or int(intVal(a)) notin [32, 64]:
-      lengError a, "a vector op's lane-bits operand must be the literal 32 or 64"
+    if a.kind != IntLit or int(intVal(a)) notin [32, 64] and
+       not (isInt and int(intVal(a)) in [8, 16]):
+      lengError a, "a vector op's lane-bits operand must be the literal " &
+                   (if isInt: "8, 16, 32 or 64" else: "32 or 64")
     result = int(intVal(a))
 
   proc vecByteOff(g: var CodeGen; a: Cursor): int =
@@ -4893,10 +4893,11 @@ when declared(FldrqOp):
             g.emFReg(tmp.f, 32)
           g.freeVal(tmp)
         else:
-          when declared(Vadd64Op):
+          when declared(VaddiOp):
             case op
-              of Vadd64Op:
-                # 64-bit integer lane add
+              of VaddiOp:
+                # integer lane add
+                let bits = g.vecLaneBits(argCurs[2], isInt = true)
                 let aF = g.vecHomeF(argCurs[0])
                 let bF = g.vecHomeF(argCurs[1])
                 if dest.kind != InFReg:
@@ -4904,10 +4905,11 @@ when declared(FldrqOp):
                   if dest.kind == NamedStack:
                     lengError c, "out of SIMD registers for a 128-bit vector value"
                 if dest.isTemp and not g.rb.isBoundFTmp(dest.f): g.bindFTmp(dest.f, 128)
-                g.ab.tree Vadd64A64:
+                g.ab.tree VaddiA64:
                   g.emFReg(dest.f, 64)
                   g.emFReg(aF, 64)
                   g.emFReg(bF, 64)
+                  g.ab.intLit bits
               of VdupiOp:
                 # broadcast a GPR scalar to every 64-bit lane
                 var src = g.takeInstrReg(g.exprSlot(argCurs[0]), false)
@@ -5032,6 +5034,9 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
     lengError c, "`" & IntrinsicNames[tgt.op] & "` has no " &
               g.md.targetName & " lowering — " &
               "guard the call with a `when`"
+  let missing = missingExts(g.md, row)
+  if missing != {}:
+    lengError c, missingExtsError(tgt.op, missing)
   if tgt.op.isMemOp:
     g.emitMemInstr(c, tgt.op, dest)
     return
@@ -5264,6 +5269,9 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   let bits = if tgt.argBits in [8, 16, 32]: 32 else: 64
   case tgt.op
   of ClzPinnedOp, ClzOp:
+    if g.md.arch == Rv32 and bits == 64:
+      lengError c, "`clz` on RV32 is 32-bit only; guard the call with a " &
+                "`when`", lengInfo(c)
     g.ab.tree ClzA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
   of PopcountOp:
     if g.md.arch == Rv32 and ceZbb in g.md.extensions:
@@ -5285,7 +5293,14 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
     g.ab.tree RbitA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
     g.ab.tree ClzA64: (g.emReg res.r; g.emReg res.r; g.ab.intLit bits)
   of RevOp, BswapOp:
-    g.ab.tree RevA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
+    if g.md.arch == Rv32:
+      # Pinned `rev` only (`Bswap` doesn't claim RV32); guard refused it sans Zbb.
+      if bits == 64:
+        lengError c, "`rev` on RV32 is 32-bit only; guard the call with a " &
+                  "`when`", lengInfo(c)
+      g.ab.tree RevRv: (g.emReg res.r; g.emReg src; g.ab.intLit 32)
+    else:
+      g.ab.tree RevA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
     if tgt.argBits == 16:
       g.binImm(LsrA64, res.r, 16)
   of RorOp, Mul3Op, UmulhOp:

@@ -88,7 +88,7 @@ proc fillBuffer(L: var BaseLexer) =
   if toCopy > 0:
     # "moveMem" handles overlapping regions
     let p = beginStore(L.buf, L.buf.len)
-    # nil: out of memory, `L.buf` is the short OOM marker; the length checks
+    # nil: out of memory, `L.buf` is the empty string; the length checks
     # below cope with a buffer of any size
     if p != nil:
       moveMem(p, addr p[L.sentinel + 1], toCopy)

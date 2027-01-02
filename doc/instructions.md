@@ -7,7 +7,8 @@ the authoritative list of what exists.
 
 The `Enums` column names the Nim enums a tag becomes a member of, and thereby
 which target it belongs to: `X64Inst` (x86-64), `A64Inst` (AArch64), `MInst`
-(Thumb-2 / Cortex-M), `RvInst` (RV32IMAFD, plus the opt-in Zbb rows `cpop` and `clz`),
+(Thumb-2 / Cortex-M), `RvInst` (RV32IMAFD, plus the opt-in Zbb rows `cpop`,
+`clz` and `ctz` and the 32-bit `rev`),
 `AvrInst` (AVR / avr5), or several of them for the cross-target vocabulary. This table is the input to
 `tools/gen_instructions.nim`, which generates `src/nifasm/core/tags.nim` (the tag
 ids) and `src/nifasm/core/model.nim` (the enums). Both are generated — edit this file, not
@@ -19,13 +20,13 @@ nim c tools/gen_instructions.nim && ./tools/gen_instructions doc/instructions.md
 
 ## RV32 and the tags it does not have
 
-RV32 mints no register spellings and, apart from the opt-in `(cpop …)`, no
-mnemonics: every shared `RvInst` and `RvReg` member above comes from a row that
+RV32 mints no register spellings and, apart from the opt-in `(cpop …)` and
+`(ctz …)`, no mnemonics: every shared `RvInst` and `RvReg` member above comes from a row that
 already named another target. That is not thrift, it is the property that makes
 the target cheap to add — a row gaining a *second* enum keeps its position in
 `genTags`' ordering, so the whole table's tag ids are unmoved by this target's
-existence. `(cpop …)` is the one RV32-only row, which is why it lives at the end
-of the late block.
+existence. `(cpop …)` and `(ctz …)` are the RV32-only rows, which is why they
+live at the end of the late block.
 
 The register file is AArch64's, reinterpreted. `(x0)`..`(x30)` are RISC-V's
 `x0`..`x30`, `(sp)` is `x2`, and `x31` is simply not mapped — 31 slots already
@@ -36,11 +37,11 @@ already emits from a width. Deliberately **not** RISC-V's ABI names: `s0`..`s11`
 are integer saved registers there, and one tag meaning two different register
 *files* is a worse hazard than one meaning two machines.
 
-`(cpop D S)` and the shared `(clz D S N)` row are gated: the default
-`embedded/riscv32` target is RV32IMAFD, and Arkham selects the native
-instructions only when `--cpuExtension:zbb` says the target has Zbb. Baseline RV32
-uses the software clz fallback for `__builtin_clz` and for the clz half of
-`__builtin_ctz`; the assembler row itself is still an opt-in Zbb encoding. The
+`(cpop D S)`, `(ctz D S)` and the shared `(clz D S N)` / `(rev D S N)` rows are
+gated: the default `embedded/riscv32` target is RV32IMAFD, and Arkham selects
+the native instructions only when `--cpuExtension:zbb` says the target has
+Zbb. Baseline RV32 uses the software fallbacks for the `__builtin_*` forms;
+the assembler rows themselves are still opt-in Zbb encodings. The
 rows still outstanding each wait on a decision the encoder has to make first
 rather than on transcription. (Written as a list
 and not as a table because `gen_instructions` reads *every* line beginning with
@@ -56,11 +57,9 @@ and not as a table because `gen_instructions` reads *every* line beginning with
   this question and are answered: RV32 mints `(lrw …)`/`(scw …)` rather than
   reusing them, because a second enum on an `A64Inst`-only row lifts it out of the
   late block and shifts every shared id after it.)
-* **`(rbit …)`, `(rev …)`** — Zbb. RV32I has no encoding for either, so this is
-  a question about the baseline ISA rather than about a spelling. `(clz …)` is
-  the same Zbb instruction and its shared row now names `RvInst`; RV32 accepts
-  only the 32-bit form, and Arkham emits the native row only with
-  `--cpuExtension:zbb` (the C builtin has a software fallback on the baseline).
+* **`(rbit …)`** — outstanding: no RV32 encoding exists. `(rev …)` is answered:
+  shared row names `RvInst` at 32 bits, gated on `--cpuExtension:zbb`; `(ctz …)`
+  joins `(cpop …)` as an RV32-only row.
 * **`(csellt …)` and the `csel*`/`cset*` family** — Zicond, also absent from the
   baseline. So `CondSelect` stays absent and a select lowers to the branch
   diamond Cortex-M already ships on.
@@ -612,7 +611,7 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(popcnt D S N)`      | X64Inst                     | population count: D = number of set bits in S; `N` is the operand size in bits (32 or 64) |
 | `(clz D S N)`         | A64Inst, MInst, RvInst | count leading zeros: D = number of leading zero bits of S; `N` is the operand size in bits (32 or 64). RV32 accepts only `N=32` and the Zbb encoding is selected only with `--cpuExtension:zbb` |
 | `(rbit D S N)`        | A64Inst, MInst | reverse bit order of S into D (with `clz` this is a count-trailing-zeros); `N` is the operand size in bits |
-| `(rev D S N)`         | A64Inst, MInst | reverse byte order of S into D; `N` is the operand size in bits (32 or 64) |
+| `(rev D S N)`         | A64Inst, MInst, RvInst | reverse byte order of S into D; `N` = operand bits. RV32: `N=32` only, gated on `--cpuExtension:zbb` |
 | `(casejmp S T ...)`   | X64Inst, A64Inst, MInst, RvInst | computed-goto case dispatch: the `(stmts ...)` children are the branch bodies, NOP-padded to the measured uniform slot size N, so no lookup table and no memory load. S holds the 0-based slot index; S and T are destroyed. Every branch must end in a terminating jump (the pad NOPs are never executed) and must not define a label at its very end. Thumb uses `(casejmp S (stmts ...)+)` instead: `tbh` reads a halfword offset table that follows it, so there is no scratch and no padding |
 | `(js L)`              | X64Inst                     | jump if sign (SF=1: the result was negative) |
 | `(jns L)`             | X64Inst                     | jump if not sign (SF=0) |
@@ -626,6 +625,10 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(addps D S)`         | X64Inst                     | packed single add, 4 lanes (xmm registers only) |
 | `(subps D S)`         | X64Inst                     | packed single subtract, 4 lanes, `D = D - S` (xmm registers only) |
 | `(mulps D S)`         | X64Inst                     | packed single multiply, 4 lanes (xmm registers only) |
+| `(paddb D S)`         | X64Inst                     | packed 8-bit integer add, 16 lanes, wrapping (xmm registers only) |
+| `(paddw D S)`         | X64Inst                     | packed 16-bit integer add, 8 lanes, wrapping (xmm registers only) |
+| `(paddd D S)`         | X64Inst                     | packed 32-bit integer add, 4 lanes, wrapping (xmm registers only) |
+| `(paddq D S)`         | X64Inst                     | packed 64-bit integer add, 2 lanes, wrapping (xmm registers only) |
 | `(shufps D S N)`      | X64Inst                     | shuffle packed singles: each of D's 4 lanes picks a source lane by the 2-bit fields of immediate N (low two from D, high two from S); `(shufps X X 0)` broadcasts lane 0 to all 4 |
 | `(vmovups D S)`       | X64Inst                     | AVX: move 256 unaligned bits, ymm/mem either side (`vmovups ymm, m256` / `m256, ymm` / `ymm, ymm`). Every AVX row here addresses the full 256-bit ymm register and spells it by its low half's xmm name: the width is the instruction's, as `movdqu`'s 16 bytes are |
 | `(vaddpd D A B)`      | X64Inst                     | AVX: packed double add, 4 lanes, D = A + B (three ymm registers) |
@@ -657,7 +660,7 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(vpair8 D S)`       | A64Inst                     | pairwise widening add: D's u16 lanes become the sums of adjacent pairs of S's u8 lanes (`uaddlp Vd.8h, Vn.16b`) |
 | `(vpadal16 D S)`     | A64Inst                     | pairwise widening add-accumulate: D's u32 lanes += the adjacent pairs of S's u16 lanes (`uadalp Vd.4s, Vn.8h`); D is both accumulator and result |
 | `(vaddv32 D S)`      | A64Inst                     | horizontal u32 add of S's 4 lanes into the scalar D (`addv Sd, Vn.4s`) |
-| `(vadd64 D A B)`     | A64Inst                     | 64-bit integer lane add: D = A + B (`add Vd.2d, Vn.2d, Vm.2d`) |
+| `(vaddi D A B N)`    | A64Inst                     | integer lane add, wrapping: D = A + B, lanes of N (8, 16, 32 or 64) bits (`add Vd.T, Vn.T, Vm.T`) |
 | `(vhadd64 D S)`      | A64Inst                     | horizontal 64-bit integer add of S's two lanes into the scalar D (`addp Dd, Vn.2d`) |
 | `(vdupi D S)`        | A64Inst                     | broadcast the GPR S to every lane of D (`dup Vd.2d, Xn`) |
 | `(vgreq D S)`         | A64Inst                     | valgrind client request: `S` holds the address of the 6-word request block (`request, arg1 .. arg5`), `D` receives valgrind's answer — 0 when nothing intercepted the request, which is what a program NOT running under valgrind always sees. Expands to the fixed instruction sequence valgrind's JIT recognizes (four `ror x12` totalling a full 64-bit rotation, then the `orr x10, x10, x10` marker — architecturally a no-op, hence the zero cost when unobserved), wrapped in the moves that stage x3/x4 around it and stage the answer back out |
@@ -813,3 +816,4 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(clgi)`               | X64Inst | x86-64 (AMD SVM): clear the global interrupt flag: no interrupt, NMI or SMI is taken until `(stgi)`. Ring 0 only |
 | `(stgi)`               | X64Inst | x86-64 (AMD SVM): set the global interrupt flag again |
 | `(invlpga)`            | X64Inst | x86-64 (AMD SVM): invalidate the TLB entry for the guest-virtual address in RAX under the ASID in ECX. Ring 0 only |
+| `(ctz D S)`            | RvInst | Zbb count trailing zeros of S into D; gated on `--cpuExtension:zbb` |

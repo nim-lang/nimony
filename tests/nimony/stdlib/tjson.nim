@@ -72,6 +72,18 @@ proc main() {.raises.} =
     check kind(t{"d"}), JNull
     check getFloat(t{"e"}), 3.5
 
+  block immutable_views:
+    let t = parseJson("""{"a":1,"b":[2,3]}""")
+    check $t, """{"a":1,"b":[2,3]}"""
+    check kind(t.root), JObject
+    check getInt(t{"a"}), 1
+    check kind(t{"nope"}), JNull
+    check hasError(t), false
+    check errorMsg(t), ""
+    let bad = parseJson("""{"a":}""")
+    check hasError(bad), true
+    check errorMsg(bad).len > 0, true
+
   block nested:
     var t = parseJson("""{"x":[1,2,{"y":42}]}""")
     var c = t{"x"}

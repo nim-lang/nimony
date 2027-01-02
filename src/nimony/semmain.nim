@@ -26,7 +26,7 @@ import ".." / models / nifindex_tags
 import nimony_model, symtabs, builtintypes, decls, programs, sigmatch, conceptcache,
   reporters, nifconfig, xints, semdata, sembasics,
   semos, langmodes, derefs, vtables_frontend,
-  contracts_fir, exprexec, semimport, module_plugins, sem, templates, typeprops
+  contracts_fir, exprexec, semimport, module_plugins, sem, semwarnings, templates, typeprops
 import ".." / finalir / finalir
 when not defined(nimony):
   import ".." / validator / phase_validator
@@ -144,6 +144,10 @@ proc writeNewDepsFile(c: var SemContext; outfile: string) =
       # the options this sem output was made with, see `deps.optionKey`
       deps.buildTree TagId(OptionkeyIdx), NoLineInfo:
         deps.addStrLit c.g.config.optionKey
+    for w in c.warnings:
+      deps.buildTree TagId(WarningIdx), w.info:
+        deps.addStrLit $w.kind
+        deps.addStrLit w.msg
   let depsFile = changeModuleExt(outfile, ".s.deps.nif")
   onRaiseQuit writeFile(deps, depsFile)
 
@@ -302,6 +306,8 @@ proc phase2(c: var SemContext; buf: var TokenBuf; moduleLineInfo: NifLineInfo): 
 proc phase3(c: var SemContext; buf: var TokenBuf; moduleLineInfo: NifLineInfo): TokenBuf =
   ## Phase 3: Check bodies.
   c.phase = SemcheckBodies
+  c.warningsOff = {}
+  c.warningStack.setLen 0
   c.deferredLocals.clear()  # phase-2 cursors are stale here (#1974)
   # checked bodies come out about 1.25x their input; generic instances follow
   result = createTokenBuf(buf.len + buf.len div 2)
@@ -666,6 +672,8 @@ proc semcheckPostProcess(c: var SemContext; dest: var TokenBuf) =
       endRead(r)
 
   if reportErrors(dest) == 0:
+    # a plugin round that follows checks the module again
+    if not c.hasPendingPlugins: recordWarnings c, dest
     var afterSem = move dest
     if c.genericInnerProcs.len > 0:
       reorderInnerGenericInstances(c, afterSem)
@@ -765,6 +773,7 @@ proc initSemContext(suffix: string; config: ProgramContext; moduleFlags: set[Mod
     typeHooks: (ref Table[SymId, HooksPerType])(),
     importSnippets: initTokenBuf(),
     expanded: initTokenBuf(),
+    foldedUses: initTokenBuf(),
     executeExpr: exprexec.executeExpr,
     semStmtCallback: semStmtCallback,
     semGetSize: semGetSize,

@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/native/tincompletestruct.nim(2, 50) Error: `incompleteStruct` is not supported by the native backend; declare all fields of the C struct or use it only through a pointer

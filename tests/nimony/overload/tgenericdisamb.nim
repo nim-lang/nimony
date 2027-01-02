@@ -19,3 +19,21 @@ proc bar[T](x: Foo[T]) =
   fooPtr(addr x)
 
 bar(Foo[int]())
+
+# `echo` and `twice` check their arguments again. A call that names an instance
+# by then is resolved: neither the generic nor another overload competes.
+type Src = object
+  n: int
+
+proc make[T: HasDefault](s: Src): T = default(T)
+proc make(s: Src): string = "plain"
+proc sized[T: HasDefault](s: Src): T = default(T)
+proc pick[T](s: Src; x: T): string = "generic"
+proc pick(s: Src; x: int): string = "int"
+template twice(x: int): int = x + x
+
+let src = Src(n: 1)
+echo make[int](src), " ", make(src)
+echo pick[int](src, 1), " ", pick(src, 1), " ", pick(src, "a")
+let doubled: int = twice(sized[int](src))
+echo doubled

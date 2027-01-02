@@ -343,7 +343,7 @@ proc semExportSymbol(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     let oldPhase = c.phase
     c.phase = SemcheckBodies
     # every overload of `module.name` is exported, so the choice is the answer
-    semExpr c, dest, it, {KeepChoices}
+    semExpr c, dest, it, {KeepChoices, KeepMagics}
     c.phase = oldPhase
     n = it.n
   else:

@@ -488,7 +488,7 @@ proc aggrArgSource(g: var CodeGen; a: Cursor; tcur: Cursor; tn: SymId):
     let sloc = g.plan.locationOfSym(a.symId, cursorToPosition(g.buf[], a))
     if sloc.kind in {NamedStack, StackPtr}:
       # By NAME either way: the readers (`transferAggrWords`, `aggrSrcEnd`,
-      # `emAggrSrcAddr`, `genAggrCopy`) re-ask the home and load the pointer for a
+      # `emAggrSrcAddr`) re-ask the home and load the pointer for a
       # `StackPtr` — this only has to not lose the symbol.
       home = a.symId
     elif sloc.kind == InRegPair:
@@ -1806,29 +1806,6 @@ proc genAggrInPlace*(g: var CodeGen; c: Cursor; p: Reg) =
     g.aconstrElemStores(x, i, g.emPtrElemMem(p, elemTy, i))
   else: raiseAssert "arkham x64n: in-place aggregate build of " & $x.exprKind
 
-proc genBaseobj*(g: var CodeGen; c: Cursor; dst: Location) =
-  ## `(baseobj BaseType depth value)` — an object→base up-conversion (slicing). Inheritance
-  ## lays the base sub-object FIRST (offset 0), so the base view is the value's prefix:
-  ## build the (derived) `value` into a synthetic temp, then copy only the BaseType fields
-  ## into the aggregate destination `dst`. `depth` is informational (BaseType is the target).
-  assert dst.kind == NamedStack, "arkham x64n: baseobj into " & $dst.kind
-  var cc = c
-  cc.into:
-    let baseTy = cc; skip cc                              # the base type (a Symbol)
-    skip cc                                               # depth (intlit) — ignored
-    let valC = cc
-    let pos = cursorToPosition(g.buf[], valC)
-    let derivedTy = g.getType(valC)
-    let derivedTn = derivedTy.symId
-    let dtmp = g.lengSym(synth("botmp") & $pos & ".0")
-    g.emTypedStackVar(dtmp, derivedTy)
-    g.varType[dtmp] = derivedTn
-    g.genStore(valC, namedStackLoc(dtmp, g.exprSlot(valC)))   # build derived (no held temp)
-    let scratch = g.pickStagingSealed("a baseobj prefix copy", AddrSlot)
-    g.genAggrCopy(dst.name, dtmp, baseTy.symId, scratch)         # copy the base prefix
-    g.giveBack scratch
-    while cc.hasMore: skip cc
-
 proc storeScalar*(g: var CodeGen; dst, v: Location) =
   ## Move a just-computed scalar `v` into a scalar home `dst` (InReg / InFReg /
   ## NamedStack), releasing `v` if it is a temp. When BOTH `dst` and `v` are memory
@@ -2137,6 +2114,46 @@ proc resultBufferObservable(g: CodeGen; dst: Location; call: Cursor): bool =
              g.aaFacts.symMayBeObserved(dst.cur.symId, call)
   else: result = true
 
+proc storeFromTemp(g: var CodeGen; tmpVar: SymId; dst: Location; size: int; what: string) =
+  ## `dst = tmpVar`: copy the first `size` bytes of an aggregate built in the fresh
+  ## stack slot `tmpVar` into a destination in memory.
+  # The copy holds `&dst` and a data word at once (`genAggrCopyStore`'s budget).
+  g.bridgeRaise(bdTwoInRegs, what)
+  if dst.kind == Mem: g.emitLvalue(dst.cur)
+  var dstAddr = NoReg
+  let dstE = g.aggrDstEnd(dst, dstAddr)
+  if dst.kind == Mem: g.freeLvalTemps(dst.cur)
+  let tmp = g.pickStagingSealed(what, AddrSlot)
+  g.copyAggr(dstE, slotEnd(tmpVar), size, tmp)
+  g.giveBack tmp
+  g.giveBack dstAddr
+
+proc genBaseobj(g: var CodeGen; c: Cursor; dst: Location; size: int) =
+  ## `(baseobj BaseType depth value)` — an object→base up-conversion (slicing). Inheritance
+  ## lays the base sub-object FIRST (offset 0), so the base view is the value's prefix:
+  ## build the (derived) `value` into a synthetic temp, then copy the `size` bytes of
+  ## BaseType into `dst`. `depth` is informational (BaseType is the target).
+  var valC = sub(c)
+  skip valC                                             # the base type
+  skip valC                                             # depth
+  if isAggrCopySrc(valC) and
+     (valC.kind != Symbol or g.plan.homeOfSym(valC.symId).kind != InRegPair):
+    # Already in memory: copy its prefix from there (it may be too big for a slot).
+    # The source is `c`, not `valC`: a register-pair `dst` takes its word count from
+    # the source's type. A register-pair source has no address, so it needs the temp.
+    g.genAggrCopyStore(c, dst, size)
+    return
+  let dtmp = g.lengSym(synth("botmp") & $cursorToPosition(g.buf[], valC) & ".0")
+  let derivedTy = g.getType(valC)
+  g.emTypedStackVar(dtmp, derivedTy)
+  g.varType[dtmp] = derivedTy.symId
+  g.genStore(valC, namedStackLoc(dtmp, g.exprSlot(valC)))   # build derived (no held temp)
+  if dst.kind == InRegPair:                             # whole words (`canHomeInRegPair`)
+    for i in 0 ..< size div 8:
+      g.ab.tree MovX64: (g.emReg pairWord(dst, i); g.emWordAtSlot(dtmp, i * 8))
+  else:
+    g.storeFromTemp(dtmp, dst, size, "a baseobj prefix copy")
+
 proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
   ## The general destination-passing store of the value core. An aggregate COPY (symbol /
   ## lvalue source) goes through the ONE `genAggrCopyStore` regardless of destination form;
@@ -2146,6 +2163,9 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
   let (dstAggr, aggrSize) = g.dstAggrInfo(dst)
   if dstAggr and isAggrCopySrc(rhs):                     # the ONE whole-aggregate copy path
     g.genAggrCopyStore(rhs, dst, aggrSize)
+    return
+  if dstAggr and rhs.kind == TagLit and rhs.exprKind == BaseobjC:
+    g.genBaseobj(rhs, dst, aggrSize)                     # object→base slice
     return
   if dstAggr and rhs.kind == TagLit and rhs.exprKind in {OconstrC, AconstrC} and
      constrReadsDst(rhs, dst, ordered = constrIsOrdered(g.prog, rhs)):
@@ -2158,16 +2178,7 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
     g.emTypedStackVar(home, tcur)
     if tcur.kind == Symbol: g.varType[home] = tcur.symId
     g.genStore(rhs, namedStackLoc(home, g.exprSlot(rhs)))
-    # `&dst` and a data word at once (`genAggrCopyStore`'s budget).
-    g.bridgeRaise(bdTwoInRegs, "a self-reading constructor copy")
-    if dst.kind == Mem: g.emitLvalue(dst.cur)
-    var dstAddr = NoReg
-    let dstE = g.aggrDstEnd(dst, dstAddr)
-    if dst.kind == Mem: g.freeLvalTemps(dst.cur)
-    var tmp = g.pickStagingSealed("a self-reading constructor copy", AddrSlot)
-    g.copyAggr(dstE, AggrEnd(slot: home, reg: NoReg), aggrSize, tmp)
-    g.giveBack tmp
-    g.giveBack dstAddr
+    g.storeFromTemp(home, dst, aggrSize, "a self-reading constructor copy")
     return
   if dstAggr and rhs.kind == TagLit and rhs.exprKind == CallC and
      g.callConvOf(rhs).passesByRef(aggrSize):
@@ -2183,16 +2194,7 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
       g.emTypedStackVar(home, tcur)
       if tcur.kind == Symbol: g.varType[home] = tcur.symId
       g.genStore(rhs, namedStackLoc(home, g.exprSlot(rhs)))   # a temp: unobservable
-      # The copy holds `&dst` and a data word at once (`genAggrCopyStore`'s budget).
-      g.bridgeRaise(bdTwoInRegs, "a call result copy")
-      if dst.kind == Mem: g.emitLvalue(dst.cur)
-      var dstAddr = NoReg
-      let dstE = g.aggrDstEnd(dst, dstAddr)
-      if dst.kind == Mem: g.freeLvalTemps(dst.cur)
-      var tmp = g.pickStagingSealed("a call result copy", AddrSlot)
-      g.copyAggr(dstE, AggrEnd(slot: home, reg: NoReg), aggrSize, tmp)
-      g.giveBack tmp
-      g.giveBack dstAddr
+      g.storeFromTemp(home, dst, aggrSize, "a call result copy")
       return
     if dst.kind == Mem and dst.cur.kind == Symbol:
       # A pointer-homed aggregate (a by-ref param, or this proc's own result built
@@ -2250,8 +2252,6 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
         g.emitCall(rhs, d)                               # ≤16B result in rax:rdx
         g.releaseRetRegs()
         g.regsToStruct(dstVar, tn, x64RetRegs)
-    elif rhs.kind == TagLit and rhs.exprKind == BaseobjC:
-      g.genBaseobj(rhs, dst)                    # object→base slice
     else: raiseAssert "arkham x64n: aggregate store rhs " & $rhs.exprKind
   elif dst.kind in {Glob, Tvar} and dst.typ.kind == AFloat:  # float global / threadvar
     # `dst.typ` is the global's own float slot and `gbits` below already
@@ -5189,7 +5189,7 @@ when declared(FldrqOp):
   # have.
   # MODEL: proofs/vector_rows.tla — each row over every placement of its operands.
   const VecOps = {FldrqOp, FstrqOp, VfaddOp, VfsubOp, VfmulOp, VfmlaOp, VdupOp,
-                  VaddvOp,
+                  VaddvOp, VaddiOp, VdupiOp,
                   FldryOp, FstryOp, VfaddyOp, VfsubyOp, VfmulyOp, VfmlayOp,
                   VdupyOp, VaddvyOp, VzeroupperOp}
 
@@ -5232,11 +5232,13 @@ when declared(FldrqOp):
     g.vecInto(tmp.f, a, bits)
     result = tmp.f
 
-  proc vecLaneBits(g: var CodeGen; a: Cursor): int =
+  proc vecLaneBits(g: var CodeGen; a: Cursor; isInt = false): int =
     ## The trailing lane-width knob: an int LITERAL, read here and folded into the
     ## chosen opcode — never evaluated into a register.
-    if a.kind != IntLit or int(intVal(a)) notin [32, 64]:
-      lengError a, "a vector op's lane-bits operand must be the literal 32 or 64"
+    if a.kind != IntLit or int(intVal(a)) notin [32, 64] and
+       not (isInt and int(intVal(a)) in [8, 16]):
+      lengError a, "a vector op's lane-bits operand must be the literal " &
+                   (if isInt: "8, 16, 32 or 64" else: "32 or 64")
     result = int(intVal(a))
 
   proc vecByteOff(g: var CodeGen; a: Cursor): int =
@@ -5252,10 +5254,11 @@ when declared(FldrqOp):
       g.ab.intLit imm
 
   proc vecAddrReg(g: var CodeGen; p: Cursor; pd: var Location): Reg =
-    ## The base register of a vector load/store. The vectorizer's pointer
-    ## operand is a local walked through the loop; when it lives in a register
-    ## that register IS the address, so address through it directly instead
-    ## of copying it into a scratch first (`pd` then stays unclaimed).
+    ## The base register of a vector load/store, or the register `vdupi` reads.
+    ## The vectorizer's pointer operand is a local walked through the loop; when
+    ## it lives in a register that register IS the address, so address through it
+    ## directly instead of copying it into a scratch first (`pd` then stays
+    ## unclaimed).
     if p.kind == Symbol:
       let home = g.plan.locationOfSym(p.symId, cursorToPosition(g.buf[], p))
       if home.kind == InReg: return home.r
@@ -5370,6 +5373,15 @@ when declared(FldrqOp):
       g.fmovF(dest.f, srcF, bits)
       if bits == 64: g.vecOp(PunpcklqdqX64, dest.f, dest.f)
       else: g.vecShuf(dest.f, 0)
+    of VdupiOp:
+      # A GPR into the low half, then into both.
+      var held = dontCare
+      let src = g.vecAddrReg(argCurs[0], held)
+      g.ab.tree MovfqX64:
+        g.emFReg dest.f
+        g.emReg src
+      g.freeVal(held)
+      g.vecOp(PunpcklqdqX64, dest.f, dest.f)
     of VaddvOp:
       # Horizontal add — the reduction epilogue. The result is an ORDINARY scalar
       # float, so it composes with the surrounding scalar expression tree.
@@ -5393,13 +5405,19 @@ when declared(FldrqOp):
       g.vecInto(dest.f, acc, 128)
       g.vecOp((if bits == 32: AddpsX64 else: AddpdX64), dest.f, prod.f)
       g.dropVecTmp prod
-    of VfaddOp, VfsubOp, VfmulOp:
-      let bits = g.vecLaneBits(argCurs[2])
+    of VfaddOp, VfsubOp, VfmulOp, VaddiOp:
+      let bits = g.vecLaneBits(argCurs[2], isInt = op == VaddiOp)
       let a = g.vecHome(argCurs[0])
       let b = g.vecHome(argCurs[1])
       let tag = case op
                 of VfaddOp: (if bits == 32: AddpsX64 else: AddpdX64)
                 of VfsubOp: (if bits == 32: SubpsX64 else: SubpdX64)
+                of VaddiOp:
+                  case bits
+                  of 8: PaddbX64
+                  of 16: PaddwX64
+                  of 32: PadddX64
+                  else: PaddqX64
                 else: (if bits == 32: MulpsX64 else: MulpdX64)
       let destIsA = a.kind == InFReg and a.f == dest.f
       let destIsB = b.kind == InFReg and b.f == dest.f
@@ -5543,6 +5561,9 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   if X64 notin row.targets:
     lengError c, "`" & IntrinsicNames[tgt.op] & "` has no x86-64 lowering — " &
               "guard the call with a `when`"
+  let missing = missingExts(g.md, row)
+  if missing != {}:
+    lengError c, missingExtsError(tgt.op, missing)
   when declared(VecOps):
     if tgt.op in VecOps:
       g.emitVecInstr(c, tgt.op, argCurs, dest)
