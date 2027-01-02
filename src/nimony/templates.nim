@@ -28,10 +28,93 @@ type
     firstVarargMatch: Cursor
     varargsCount: int ## the arguments in the varargs slot, from `firstVarargMatch` on
     inferred: ptr Table[SymId, Cursor]
+    checkedParams: HashSet[SymId] ## parameters whose argument was semchecked
+                                  ## before the expansion: all but `untyped` ones
+    usedParams: HashSet[SymId]    ## the `checkedParams` already substituted once
+    freshSyms: seq[SymId]         ## what renamed copies of an argument declare
+
+type
+  ArgPosition = enum
+    KeepsScope  ## module scope, or an argument of a call that decides later
+    OpensScope  ## nested in a construct that has a scope of its own
+
+proc isModuleVar(n: Cursor): bool =
+  ## A variable that is a global only because module scope declares globals.
+  result = n.stmtKind in {GvarS, GletS} and not hasPragma(asLocal(n).pragmas, GlobalP)
+
+proc collectDefs(c: var SemContext; n: Cursor; newDefs: var Table[SymId, SymId];
+                 toLocals, all: bool) =
+  ## Maps the symbols that `n` declares to fresh ones: with `toLocals` its module
+  ## variables, which become locals, and with `all` everything else too. Field
+  ## names are numbered per object and stay as they are.
+  var n = n
+  if n.isTagLit:
+    let isField = n.substructureKind in {FldU, GfldU}
+    let toLocal = toLocals and isModuleVar(n)
+    n.into:
+      while n.hasMore:
+        if not n.isSymbolDef:
+          collectDefs c, n, newDefs, toLocals, all
+        elif toLocal:
+          var name = pool.symBasename(n.symId)
+          c.makeLocalSym(name)
+          newDefs[n.symId] = pool.symId(name)
+        elif all and not isField:
+          newDefs[n.symId] = newSymId(c, n.symId)
+        skip n
+
+proc copyRenamed(dest: var TokenBuf; n: Cursor; newDefs: Table[SymId, SymId];
+                 toLocals: bool) =
+  ## Copies `n` with the symbols `collectDefs` found renamed.
+  var n = n
+  case n.kind
+  of Symbol, SymbolDef:
+    let s = newDefs.getOrDefault(n.symId)
+    if s == SymId(0):
+      dest.addSubtree n
+    elif n.isSymbolDef:
+      dest.addSymDef(s, n.info)
+    else:
+      dest.addSymUse(s, n.info)
+  of TagLit:
+    if toLocals and isModuleVar(n):
+      dest.addParLe(if n.stmtKind == GletS: LetS else: VarS, n.info)
+    else:
+      dest.addParLe(n.cursorTagId, n.info)
+    n.into:
+      while n.hasMore:
+        copyRenamed dest, n, newDefs, toLocals
+        skip n
+      dest.addParRi(n.endInfo)
+  else:
+    dest.addSubtree n
+
+proc substituteArg(c: var SemContext; dest: var TokenBuf; e: var ExpansionContext;
+                   param: SymId; arg: Cursor; pos: ArgPosition) =
+  ## Emits the argument `arg` for a use of `param`. What a semchecked argument
+  ## declares is already bound to symbols, so
+  ##
+  ## * every further copy of it needs symbols of its own, and
+  ## * a variable it declares at module scope is a global, but has to be a local
+  ##   when the template puts the argument into a scope, as in `block: body`. A
+  ##   global would be initialized before the program runs and never destroyed.
+  if param in e.checkedParams:
+    let toLocals = pos == OpensScope and c.currentScope.kind == ToplevelScope
+    let isCopy = e.usedParams.containsOrIncl(param)
+    var newDefs = initTable[SymId, SymId]()
+    if toLocals or isCopy:
+      collectDefs c, arg, newDefs, toLocals, all = isCopy
+    if newDefs.len == 0:
+      dest.addSubtree arg
+    else:
+      copyRenamed dest, arg, newDefs, toLocals
+      for _, s in newDefs: e.freshSyms.add s
+  else:
+    dest.addSubtree arg
 
 proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
                         e: var ExpansionContext; body: Cursor;
-                        atToplevel: bool) =
+                        atToplevel: bool; pos = KeepsScope) =
   ## Expands a single tree/token of the template body into `dest`.
   ##
   ## `atToplevel` says that what lands here lands at module scope: the call site
@@ -53,7 +136,7 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
     let s = body.symId
     let arg = e.formalParams.getOrDefault(s)
     if arg != default(Cursor):
-      dest.addSubtree arg
+      substituteArg c, dest, e, s, arg, pos
     else:
       let nv = e.newVars.getOrDefault(s)
       if nv != SymId(0):
@@ -93,7 +176,7 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
         for _ in 0 ..< e.varargsCount:
           e.newVars = outerVars
           e.formalParams[vid] = arg
-          expandTemplateImpl c, dest, e, forStmt.body, atToplevel
+          expandTemplateImpl c, dest, e, forStmt.body, atToplevel, pos
           skip arg
     elif body.exprKind == UnpackX:
       var un = body
@@ -133,6 +216,9 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
       # In the body's own tree it has to stay: that check needs *a* type for
       # `n` or every use of it fails. Only what is emitted here is real code.
       let localy = body.stmtKind in LocalDecls
+      let childPos =
+        if listy or body.exprKind in CallKinds + {ExprX}: pos
+        else: OpensScope
       var child = 0
       var first = true
       body.into:
@@ -141,7 +227,8 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
             dest.addDotToken(body.info)
           else:
             expandTemplateImpl c, dest, e, body,
-                               atToplevel and (listy or (first and body.kind == SymbolDef))
+                               atToplevel and (listy or (first and body.kind == SymbolDef)),
+                               childPos
           inc child
           first = false
           skip body
@@ -619,7 +706,9 @@ proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
         inc param
         assert param.isSymbolDef
         e.formalParams[param.symId] = a
-        if asLocal(f).typ.typeKind == VarargsT:
+        let paramType = asLocal(f).typ.typeKind
+        if paramType != UntypedT: e.checkedParams.incl param.symId
+        if paramType == VarargsT:
           for _ in 0 ..< varargsCount: skip a # the slot's arguments
         else:
           skip a
@@ -634,3 +723,5 @@ proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
 
   for _, newVar in e.newVars:
     c.freshSyms.incl newVar
+  for s in e.freshSyms:
+    c.freshSyms.incl s
