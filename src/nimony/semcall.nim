@@ -1555,6 +1555,36 @@ proc hasGenericRoutine(n: Cursor): bool =
           result = true
         skip n
 
+proc takesUntypedAt(s: SymId; pos: int): bool =
+  ## True when `s` is a template or macro that takes its argument number `pos`
+  ## as `untyped`.
+  result = false
+  let res = tryLoadSym(s)
+  if res.status == LacksNothing and res.decl.symKind in {TemplateY, MacroY}:
+    var params = asRoutine(res.decl).params
+    if params.isParamsTag:
+      params = sub(params) # bound the walk; `params` is a copy
+      var i = 0
+      while params.hasMore:
+        let typ = asLocal(params).typ
+        if typ.typeKind == VarargsT: return false # the positions after it vary
+        if i == pos: return typ.typeKind == UntypedT
+        skip params
+        inc i
+
+proc onlyUntypedAt(callee: Cursor; pos: int): bool =
+  ## `takesUntypedAt` for every routine that `callee` can refer to.
+  if callee.isSymbol:
+    result = takesUntypedAt(callee.symId, pos)
+  elif callee.exprKind in {OchoiceX, CchoiceX}:
+    var n = sub(callee)
+    result = n.hasMore
+    while result and n.hasMore:
+      result = n.isSymbol and takesUntypedAt(n.symId, pos)
+      skip n
+  else:
+    result = false
+
 proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[SemFlag]; source: TransformedCallSource = RegularCall;
               lhsOrig: Cursor = default(Cursor)) =
   var cs = CallState(
@@ -1690,7 +1720,13 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
     # `KeepChoices`: an argument that is a symbol choice stays one — the formal
     # parameter it ends up matching is what picks the candidate, so lookup must
     # not collapse it by scope distance nor declare it ambiguous here.
-    semExpr c, dest, arg, {AllowEmpty, KeepChoices}
+    if arg.n.stmtKind == StmtsS and not cs.hasNamedArgs and
+        onlyUntypedAt(readonlyCursorAt(dest, 0), cs.args.len):
+      # The block is passed on as written and checked in the expansion. To check
+      # it here as well takes exponential time for nested blocks (#3841).
+      takeTree dest, arg.n
+    else:
+      semExpr c, dest, arg, {AllowEmpty, KeepChoices}
     if named:
       dest.addParRi(arg.n.endInfo)
       # reset only reachable inside `if named:`, where namedStart was set:
