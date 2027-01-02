@@ -232,6 +232,9 @@ type
   var fromHttp = """func httpToErrorCode*(err: int): ErrorCode =
 """
 
+  var fromWasm = """func wasmToErrorCode*(err: int32): ErrorCode =
+"""
+
   var toPosix = """proc errorCodeToPosix*(err: ErrorCode): int32 =
   case err
 """
@@ -244,6 +247,10 @@ type
   case err
 """
 
+  var toWasm = """func errorCodeToWasm*(err: ErrorCode): int32 =
+  case err
+"""
+
   # Read every data row up front so we can collect (and resolve) all symbolic
   # Windows names in a single probe before emitting any code.
   var rows: seq[seq[string]] = @[]
@@ -253,7 +260,7 @@ type
     if i <= 2: continue # skip header
     var parts = line.split("|")
     if parts.len == 0: continue
-    if parts.len != 7:
+    if parts.len != 8:
       quit "WRONG LINE: " & line
     parts = parts[1..^2] # ignore first and last entries which exist to due the surrounding |
     rows.add parts
@@ -298,17 +305,19 @@ type
   var posixSections = 0
   var httpSections = 0
   var windowsSections = 0
+  var wasmSections = 0
   for parts in rows:
     enumDecl.add "\n    "
     let enumVal = parts[0].strip
     enumDecl.add enumVal
     enumDecl.add "  ## "
-    enumDecl.add parts[4].strip
+    enumDecl.add parts[5].strip
 
     errnoDecls.addDecls parts[1]
 
     fromPosix.elifSection toPosix, parts[1], enumVal, posixSections
     fromHttp.elifSection toHttp, parts[2], enumVal, httpSections
+    fromWasm.elifSection toWasm, parts[4], enumVal, wasmSections
     when onWindowsHost:
       fromWindows.elifSection toWindows, resolveWindowsColumn(parts[3], winValues), enumVal, windowsSections
 
@@ -318,12 +327,17 @@ type
   fromHttp.add """  else:
     Failure"""
 
+  fromWasm.add """  else:
+    Failure"""
+
   fromWindows.add """  else:
     Failure"""
 
   toPosix.add """  else: 1'i32"""
 
   toHttp.add """  else: 500"""
+
+  toWasm.add """  else: 1'i32"""
 
   toWindows.add """  else: 1124'i32"""
 
@@ -364,6 +378,14 @@ type
   outf.writeLine fromHttp
   outf.writeLine ""
   outf.writeLine toHttp
+  outf.close
+
+  outf = open(ErrorcodesDir / "errorcodes_wasm.nim", fmWrite)
+  outf.writeLine Header
+  outf.writeLine importErrorCodes()
+  outf.writeLine fromWasm
+  outf.writeLine ""
+  outf.writeLine toWasm
   outf.close
 
   when onWindowsHost:
