@@ -24,9 +24,24 @@ proc mainVar() =
   inner()
   let outer = proc () {.closure.} = inner()
   outer()
+  let callbacks = [(inner, outer)]
+  let callFirst = proc () {.closure.} = callbacks[0][0]()
   inner = func () {.closure.} = n += 10
   inner()
   outer()
+  echo n
+  callFirst()
+  echo n
+
+proc selected() =
+  var n = 0
+  var bump = func () {.closure.} = inc n
+  let callbacks = [bump, bump]
+  let p = addr bump
+  let run = proc () {.closure.} =
+    callbacks[1]()
+    p[]()
+  run()
   echo n
 
 func escaping(): proc (): int {.closure.} =
@@ -40,6 +55,7 @@ func escaping(): proc (): int {.closure.} =
 
 main()
 mainVar()
+selected()
 let e = escaping()
 echo e()
 echo e()
