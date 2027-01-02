@@ -2223,35 +2223,6 @@ proc emitMemOp(g: var WebGen; t: var Cursor; widths: array[3, WidthCode]) =
     skip t
   while t.hasMore: skip t
 
-proc genMemIntrin(g: var WebGen; name: string; t: var Cursor; wantValue: bool) =
-  ## `memcpy/memmove(dst, src, n)`, `memset(dst, v, n)`, `memcmp(a, b, n)`.
-  ## The copy is overlap-safe, so BOTH copies take it. `memcmp` has no machine
-  ## form on either target: it calls the synthetic byte loop `genMemcmpFunc`
-  ## emits once.
-  # The CALLER owns the statement wrapper (`genStmt` wraps a call statement;
-  # an expression context wants a value), so this emits a bare expression.
-  case name
-  of "memcpy", "memmove":
-    if wantValue: err g, "memcpy result value not modelled"
-    g.outp.openTree MemCopy
-    emitMemOp(g, t, [wU32, wU32, wI32])
-    g.outp.closeTag
-  of "memset":
-    if wantValue: err g, "memset result value not modelled"
-    g.outp.openTree MemFill
-    emitMemOp(g, t, [wU32, wI32, wI32])
-    g.outp.closeTag
-  of "memcmp":
-    # value-returning (C's sign-of-first-difference), so unlike the copies
-    # the result IS modelled; as a statement the value simply goes unused.
-    g.needMemcmp = true
-    g.outp.openTree Call
-    g.outp.symUse g.memcmpFn
-    emitMemOp(g, t, [wU32, wU32, wI32])
-    g.outp.closeTag
-  else:
-    err g, "mem intrinsic not supported yet: " & name
-
 proc genMemRow(g: var WebGen; op: IntrinsicOp; t: var Cursor; wantValue: bool) =
   ## A block-memory row: its operands are LOCATIONS — the written one spelled
   ## `(haddr L)` (whose value is L's address), the read ones bare lvalues — and
@@ -2918,37 +2889,18 @@ proc genCallFrom(g: var WebGen; t: var Cursor; wantValue: bool) =
     var base = g.spell(nm)
     if ct.asmName != NoTypeSym: base = g.prog.cNameOfAsmName(ct.asmName)
     genSyscall(g, base, target, t, wantValue)
-  elif known and ct.memIntrin.len > 0:
-    genMemIntrin(g, ct.memIntrin, t, wantValue)
-  elif known and ct.bitBuiltin.len > 0:
-    # The GCC bit builtins are the `instr` bit rows spelled as calls, and the
-    # page pair is the linear memory's own size/grow. GCC returns `int`, so the
-    # count IS the canonical result. Anything else is refused by name.
-    case ct.bitBuiltin
-    of "__builtin_ctz", "__builtin_clz", "__builtin_popcount",
-       "__builtin_ctzll", "__builtin_clzll", "__builtin_popcountll":
-      let ll = ct.bitBuiltin.endsWith("ll")
-      g.outp.openTree(case ct.bitBuiltin
-                      of "__builtin_ctz", "__builtin_ctzll": Ctz
-                      of "__builtin_clz", "__builtin_clzll": Clz
-                      else: Popcnt)
-      let ow = if ll: wU64 else: wU32
-      g.outp.width ow
-      g.genExprCoerced(t, ow)
-      skip t
-      while t.hasMore: skip t
-      g.outp.closeTag
-    of "__builtin_wasm_memory_size":
+  elif known and ct.wasmMem.len > 0:
+    # The wasm memory builtins are not bit operations, so the frontend's
+    # wrapper rewriting leaves them as calls: lowered inline to the page pair.
+    if ct.wasmMem == "__builtin_wasm_memory_size":
       g.outp.lit MemSize
       while t.hasMore: skip t                # zero args, drain defensively
-    of "__builtin_wasm_memory_grow":
+    else:
       g.outp.openTree MemGrow
       g.genExprCoerced(t, wI32)
       skip t
       while t.hasMore: skip t
       g.outp.closeTag
-    else:
-      err g, "bit builtin `" & ct.bitBuiltin & "` has no web lowering"
   elif indirect:
     genIndirectCall(g, target, t)
   else:

@@ -49,6 +49,10 @@ type
     sysNr*: int              ## x86-64 Linux syscall number (when `syscall`)
     sysNrA64*: int           ## AArch64 Linux syscall number (when `syscall`); `-1` if
                              ## the name has no syscall on that arch
+    wasmMem*: string         ## non-empty → `__builtin_wasm_memory_size`/`_grow`: the
+                             ## web back end lowers these inline to the page pair.
+                             ## (The GCC bit builtins that once shared this slot are
+                             ## rewritten to wrapper calls by the frontend.)
     retFloat*: bool          ## true → returns a float (in v0)
     retType*: Cursor         ## the proc's return-type cursor (for `getType`)
     sigType*: Cursor         ## the proc's SIGNATURE as a `(proctype …)` — the type of the
@@ -1064,6 +1068,8 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
           # `(instr …)`, which never routes through `callTarget`.
           result.instrTarget[pname] = InstrTarget(op: intrinsic, retType: retType,
                                                   argBits: firstIntParamBits(procStart))
+        elif importcN in ["__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
+          result.callTarget[pname] = CallTarget(wasmMem: importcN, retType: retType, sigType: sigType)
         elif result.rawSyscalls and importcN.len > 0 and
             lookupSyscall(importcN, result.freebsd).found:
           # A Linux syscall: lowered to a raw kernel trap (no libc, no PLT). Emitted
@@ -1268,7 +1274,9 @@ proc foreignCallTarget*(p: var Program; sym: SymId): CallTarget =
   # its plain `<name>.0.<mod>` symbol — which would be an unresolved extern.
   # The asm symbol for a foreign syscall is the foreign module's
   # `<importc>.sys.<that module>` (its suffix is `s.module`).
-  if p.rawSyscalls and importcN.len > 0 and lookupSyscall(importcN, p.freebsd).found:
+  if importcN in ["__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
+    result = CallTarget(wasmMem: importcN, retType: retType, sigType: sigType)
+  elif p.rawSyscalls and importcN.len > 0 and lookupSyscall(importcN, p.freebsd).found:
     let (_, x64Nr, a64Nr) = lookupSyscall(importcN, p.freebsd)
     result = CallTarget(asmName: p.lengSym(syprocAsmName(importcN, s.module)), extern: false,
                         syscall: true, sysNr: x64Nr, sysNrA64: a64Nr,
