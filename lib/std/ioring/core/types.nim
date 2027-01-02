@@ -146,7 +146,7 @@ type
   IoOp* = enum
     opNop, opRead, opWrite, opAccept, opPollAdd, opConnect, opOpen,
     opSocket, opSetSockOpt, opBind, opSetNonBlocking,
-    opRecvFrom, opSendTo, opTimeout
+    opRecvFrom, opSendTo, opSend, opTimeout
 
   SeqNum* = uint32
 
@@ -155,17 +155,17 @@ type
     op*: IoOp
     fd*: FileHandle
     result*: int
-      ## Op-dependent: a byte count for `opRead`/`opWrite`, the accepted fd for
-      ## `opAccept`, the opened fd for `opOpen`, -1 on failure — and for
-      ## `opPollAdd` the fired directions encoded as a bit mask, which
-      ## `readyEvents` decodes into `IoEvents` (or a negative errno when the
-      ## poll timed out, was cancelled or failed).
+      ## Op-dependent: a byte count for `opRead`/`opWrite`/`opSend`, the
+      ## accepted fd for `opAccept`, the opened fd for `opOpen`, -1 on
+      ## failure — and for `opPollAdd` the fired directions encoded as a bit
+      ## mask, which `readyEvents` decodes into `IoEvents` (or a negative errno
+      ## when the poll timed out, was cancelled or failed).
 
   OpBuf* = object
     ## A caller-owned buffer and its byte count: the entire payload of the
-    ## single-buffer transfers `opRead` and `opWrite`. Spelled once, as its own
-    ## type — each branch names its own field of it — so neither op ever pays
-    ## for, or can see, the other's fields or any other op's.
+    ## single-buffer transfers `opRead`, `opWrite` and `opSend`. Spelled once,
+    ## as its own type — each branch names its own field of it — so no op ever
+    ## pays for, or can see, another's fields.
     ##
     ## The buffer is borrowed, never copied: the backend reads or writes it at
     ## issue and completion time, long after the submit returned, so it must
@@ -260,7 +260,7 @@ type
     ## other kind's: a read holds a buffer, a connect holds an address, and
     ## each is invisible to the other because in this layout the other's fields
     ## do not exist. Where two kinds genuinely need the same bytes they share a
-    ## payload *type* (`opRead`/`opWrite` each hold an `OpBuf`;
+    ## payload *type* (`opRead`/`opWrite`/`opSend` each hold an `OpBuf`;
     ## `opConnect`/`opBind` each hold an `IoAddr`) — a matter of definition,
     ## not a union hiding fields some branch never uses.
     fd*: FileHandle
@@ -291,6 +291,11 @@ type
     of opWrite:
       write*: OpBuf
         ## The buffer to drain.
+    of opSend:
+      send*: OpBuf
+        ## The buffer to send on a connected stream socket. A kind of its own,
+        ## not an `opWrite` flag: the two differ in when the transfer is
+        ## issued (see `submitSend`), and only a socket can be sent on.
     of opOpen:
       open*: OpenArgs
         ## The path and the open arguments; see `OpenArgs`.
