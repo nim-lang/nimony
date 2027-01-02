@@ -43,8 +43,10 @@ func zeroMemIns*[T](dest: var T) =
       let p = cast[ptr UncheckedArray[byte]](addr dest)
       for i in 0 ..< sizeof(T):
         p[i] = 0
-func zeroMemIns*[T](dest: var T; size: int) =
-  ## Sets `size` bytes starting at `dest` to zero.
+func zeroMemIns*[T](dest: var T; size: int) {.noinline.} =
+  ## Sets `size` bytes starting at `dest` to zero. Outlined like
+  ## `copyMemIns`: the inlined form unswitches into per-callsite loop
+  ## copies, which is static bloat at every zeroing site.
   {.cast(noSideEffect).}:
     let p = cast[ptr UncheckedArray[byte]](addr dest)
     var i = 0
