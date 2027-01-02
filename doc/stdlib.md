@@ -408,11 +408,16 @@ hashes to pair positions.
 [Source](../lib/std/sets.nim) ·
 [Examples](../examples/sets_basics.nim)
 
-Hash-based sets for any hashable type. Built on top of `Table[T, bool]`,
-so element types must satisfy `Keyable` under the same rules as table keys.
+`HashSet[T]` stores keys in a Swiss-style hash table. Element types must
+satisfy `Keyable` under the same rules as table keys.
 
-- `containsOrIncl` is the deduplication primitive — returns whether
-  the element was already present, and adds it if not.
+- `containsOrIncl` returns whether the element was already present and
+  adds it if absent.
+- `excl` releases the set's copy of the key. Excluding a missing key
+  leaves the set unchanged.
+- `len` takes constant time. Iteration scans the allocated groups and
+  has no guaranteed order. Use `OrderedSet` for insertion order.
+- `clear` releases all keys and keeps the storage for reuse.
 
 For small ordinal types (`char`, `enum`, small integer ranges), prefer
 the built-in `set[T]` which is a bitset and much faster.
