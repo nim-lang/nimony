@@ -525,22 +525,33 @@ proc tryPromoteTemplateBody*(c: var SemContext; sym: SymId): bool =
   prog.mem[sym].phase = SemcheckBodies
   result = true
 
-proc tryTypeObjectEarly(c: var SemContext; sym: SymId; target: SemPhase): bool =
-  ## An object type of this module is checked when a phase reaches its
+func canCheckTypeEarly*(c: var SemContext; head: Cursor; target: SemPhase): bool =
+  if head.stmtKind != TypeS: return false
+  let decl = asTypeDecl(head)
+  # Resolve generic aliases for concrete uses, keeping recursive generic definitions in order
+  result = decl.body.typeKind == ObjectT or
+    (target == SemcheckSignatures and (decl.body.typeKind == ConceptT or
+      (c.inGenericDefinition == 0 and decl.typevars.substructureKind == TypevarsU)))
+
+proc tryCheckDeclEarly(c: var SemContext; sym: SymId; target: SemPhase): bool =
+  ## A declaration of this module is checked when a phase reaches its
   ## declaration. A use before that point needs it now: run that phase's visit
   ## of the declaration early, at the module's top scope; the in-order visit
   ## later produces the same tree. Bodies: a construction (in a `const`, a
   ## parameter default, an earlier proc body, a generic instance) needs the
   ## typed field defaults (`semFieldDefaults`). Signatures: `object of Base`
   ## before `Base` in a type section needs `Base`'s checked declaration, and
-  ## so does `concept of Parent` before `Parent`.
+  ## so does `concept of Parent` before `Parent`. A forward call may need
+  ## a routine whose parameter or result type was injected by a template
   result = false
   let before = if target == SemcheckBodies: SemcheckSignatures else: SemcheckTopLevelSyms
-  let earlyKinds = if target == SemcheckBodies: {ObjectT} else: {ObjectT, ConceptT}
-  if prog.mem.hasKey(sym) and prog.mem[sym].phase == before and
-      pool.symModule(sym) == c.thisModuleSuffix and
-      readonlyCursorAt(prog.mem[sym].buffer, 0).stmtKind == TypeS and
-      asTypeDecl(readonlyCursorAt(prog.mem[sym].buffer, 0)).body.typeKind in earlyKinds:
+  if prog.mem.hasKey(sym) and (prog.mem[sym].phase == before or
+      (c.phase == SemcheckBodies and prog.mem.signatureDeferred(sym))) and
+      pool.symModule(sym) == c.thisModuleSuffix:
+    let head = readonlyCursorAt(prog.mem[sym].buffer, 0)
+    if not canCheckTypeEarly(c, head, target) and
+        not (target == SemcheckSignatures and head.symKind in RoutineKinds):
+      return false
     # copied: publishing the typed declaration replaces this buffer
     var decl = createTokenBuf(prog.mem[sym].buffer.len)
     decl.add prog.mem[sym].buffer
@@ -558,6 +569,8 @@ proc tryTypeObjectEarly(c: var SemContext; sym: SymId; target: SemPhase): bool =
     try:
       var typed = createTokenBuf(decl.len)
       var n = beginRead(decl)
+      if head.symKind in RoutineKinds:
+        markSymInProgress(c, sym)
       c.semStmtCB(c, typed, n, false)
       # The in-order visit copies the published declaration, not `typed`:
       # the `anum` of a sum type that precedes it is emitted at module end.
@@ -579,15 +592,15 @@ proc loadSymWithPhase*(c: var SemContext; symId: SymId; targetPhase: SemPhase): 
   ## Drive `symId` toward `targetPhase` on demand, then load it. This is the
   ## single entry point for cross-phase symbol resolution: today the
   ## registered drivers are template-body promotion (Signatures -> Bodies, see
-  ## `tryPromoteTemplateBody`) and the early check of an object or concept
-  ## type (to Signatures or Bodies, `tryTypeObjectEarly`); as more of the
+  ## `tryPromoteTemplateBody`) and the early check of types and routine
+  ## signatures (`tryCheckDeclEarly`). As more of the
   ## phased passes become on-demand, additional drivers hang off here rather
   ## than being invoked ad hoc at each consumption site (toward
   ## nim-lang/nimony#2064's phase de-rigidification).
   if targetPhase >= SemcheckBodies:
     discard tryPromoteTemplateBody(c, symId)
   if targetPhase >= SemcheckSignatures:
-    discard tryTypeObjectEarly(c, symId, min(targetPhase, SemcheckBodies))
+    discard tryCheckDeclEarly(c, symId, min(targetPhase, SemcheckBodies))
   if ensurePhase(symId, targetPhase) == PhaseCycle:
     return LoadResult(status: LacksOffset)  # cycle detected
   result = tryLoadSym(symId)

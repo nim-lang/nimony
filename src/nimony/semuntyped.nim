@@ -210,7 +210,7 @@ func recordWhenDecl(c: var UntypedCtx; lit: StrId; s: SymId) =
       f.decls[lit] = s
       f.inBranch.incl lit
 
-proc addDecl(c: var UntypedCtx; dest: var TokenBuf; name, pragmas: Cursor; k: SymKind; nameStart, declStart: int) =
+proc addDecl(c: var UntypedCtx; dest: var TokenBuf; name, marker, pragmas: Cursor; k: SymKind; nameStart, declStart: int) =
   var name = name
   if c.mode == UntypedTemplate:
     # locals default to 'gensym', fields default to 'inject';
@@ -249,7 +249,10 @@ proc addDecl(c: var UntypedCtx; dest: var TokenBuf; name, pragmas: Cursor; k: Sy
             # only guarantees per-module uniqueness via `c.locals`, so a
             # template's `var x` would collide with another module's local
             # `x.0` once both end up in the global `pool.syms`.
-            makeTemplateSym(c.c[], symName, k)
+            if marker.isIdent and pool.strings[marker.strId] == "x":
+              c.c[].makeLocalSym(symName)
+            else:
+              makeTemplateSym(c.c[], symName, k)
           let s = Sym(kind: k, name: (if sibling != SymId(0): sibling else: pool.symId(symName)),
                       pos: nameStart)
           let delayed = DelayedSym(status: OkNew, lit: lit, s: s, info: info)
@@ -432,7 +435,7 @@ proc semTemplTypeDecl(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
   copyInto dest, n:
     let nameStart = dest.len
     takeTree dest, n # name
-    addDecl(c, dest, decl.name, decl.pragmas, TypeY, nameStart, declStart)
+    addDecl(c, dest, decl.name, n, decl.pragmas, TypeY, nameStart, declStart)
     takeTree dest, n # exported
     let isGeneric = n.substructureKind == TypevarsU
     if isGeneric:
@@ -454,7 +457,7 @@ proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymK
   copyInto dest, n:
     let nameStart = dest.len
     takeTree dest, n # name
-    addDecl(c, dest, local.name, local.pragmas, k, nameStart, declStart)
+    addDecl(c, dest, local.name, n, local.pragmas, k, nameStart, declStart)
     takeTree dest, n # exported
     semTemplPragmas c, dest, n # pragmas
     if n.isDotToken and (k == ConstY or k == ParamY and not local.val.isDotToken):
@@ -503,7 +506,7 @@ proc semTemplRoutineDecl(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k
     let nameStart = dest.len
     takeTree dest, n # name
     if not routine.name.isDotToken: # a proc literal declares no name
-      addDecl(c, dest, routine.name, routine.pragmas, k, nameStart, declStart)
+      addDecl(c, dest, routine.name, n, routine.pragmas, k, nameStart, declStart)
     takeTree dest, n # exported
     semTemplBody c, dest, n # pattern
     let isGeneric = n.substructureKind == TypevarsU

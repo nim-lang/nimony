@@ -641,6 +641,8 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
       beforeType = dest.len
       if n.isDotToken or isInferredRoutineType(n):
         # no explicit type given:
+        let inferredType = n
+        let unresolved = c.routine.unresolvedTypes
         skip n # 3
         let orig = n
         var it = Item(n: n, typ: c.types.autoType)
@@ -683,8 +685,13 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
         else:
           semLocalValue c, dest, it, crucial, kind # 4
         n = it.n
-        let typ = skipModifier(it.typ)
-        if classifyType(c, typ) == VoidT:
+        var typ = skipModifier(it.typ)
+        if kind == ParamY and c.routine.unresolvedTypes != unresolved:
+          # Infer the parameter type from its default after the template call
+          dest.shrink beforeType
+          dest.addSubtree orig
+          typ = inferredType
+        elif classifyType(c, typ) == VoidT:
           # This error replaces the value, so the decl keeps its arity (an
           # extra child crashes the phase that reads the decl again). An
           # error inside the value is the one `buildErr` reports.
@@ -727,6 +734,10 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
           # not-yet-signatured procs (the reasons toplevel let/var were
           # body-only). Phase 3 re-sems this decl fully. See `localSigGuard`.
           takeTree dest, n
+        elif c.phase == SemcheckSignatures and kind == ParamY and
+            c.routine.unresolvedTypes != 0:
+          # A default value can construct the very type we are waiting for
+          takeTree dest, n
         elif c.phase == SemcheckSignatures and kind in {FldY, GfldY}:
           # A field default is an expression evaluated at each construction,
           # like a parameter default. It is carried as written here and
@@ -746,7 +757,8 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
           # type would drop the error and leave only its follow-up mismatch
           if kind != PatternvarY and typ.typeKind != ErrT:
             patchType c, dest, it.typ, beforeType
-      if kind == ParamY:
+      if kind == ParamY and c.routine.unresolvedTypes == 0:
+        # A varargs hint needs a concrete openArray instance
         compatAnnotateVarargsParam c, dest, beforeType
       if routineGlobal and c.routine.kind notin {TemplateY, MacroY}:
         # a template's parameters are substituted at its expansion
@@ -1714,6 +1726,7 @@ proc collectConceptBounds(c: var SemContext; routineSym: SymId) =
 proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymKind; pass: PassKind; newName = NoSymId) =
   let info = it.n.info
   let atToplevel = c.currentScope.kind == ToplevelScope
+  var deferSignature = false
   let declStart = dest.len
   dest.addParLe(it.n.cursorTagId, it.n.info)
   it.n.into:
@@ -1792,6 +1805,8 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       c.openScope() # open parameter scope
       let beforeGenericParams = dest.len
       let inputSignature = it.n
+      c.routine.canDeferTypes = pass == checkSignatures and atToplevel and
+        (status == OkNew or implementsFwd)
       semGenericParams c, dest, it.n
       if c.visOwner.len == outerVisOwner:
         # Not a generic instantiation (`semGenericParams` pushes ORIGIN's module
@@ -1825,6 +1840,8 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       let returnTypeStart = dest.len
       let returnTypeInfo = it.n.info
       var returnType = semReturnType(c, dest, it.n)
+      c.routine.canDeferTypes = false
+      deferSignature = c.routine.unresolvedTypes != 0
       if not c.routine.isMagic and returnType.typeKind != ErrT and
           reportTypeNotAllowed(c, dest, returnType, PosReturn, kind,
                                returnTypeStart, returnTypeInfo):
@@ -1980,7 +1997,10 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       c.routine = c.routine.parent
   if newName == NoSymId:
     producesVoid c, dest, info, it.typ
-  if not implementedFwd: publish c, dest, symId, declStart
+  if deferSignature:
+    programs.publish symId, dest, declStart, SemcheckSignatureDeferred
+  elif not implementedFwd:
+    publish c, dest, symId, declStart
   onRoutineDeclSem c
 
   if lacksBody and pass == checkBody:
@@ -2451,15 +2471,17 @@ proc isAnumDecl(n: Cursor): bool =
   n.stmtKind == TypeS and asTypeDecl(n).body.typeKind == AnumT
 
 proc isEarlyCheckedType(c: var SemContext; s: SymId): bool =
-  ## Checked ahead of its in-order visit by `tryTypeObjectEarly`.
-  c.phase == SemcheckSignatures and prog.mem.hasKey(s) and
-    prog.mem[s].phase >= SemcheckSignatures and
-    readonlyCursorAt(prog.mem[s].buffer, 0).stmtKind == TypeS and
-    asTypeDecl(readonlyCursorAt(prog.mem[s].buffer, 0)).body.typeKind in {ConceptT, ObjectT}
+  ## Checked ahead of its in-order visit by `tryCheckDeclEarly`
+  c.phase in {SemcheckSignatures, SemcheckBodies} and prog.mem.hasKey(s) and
+    prog.mem[s].phase >= c.phase and
+    canCheckTypeEarly(c, readonlyCursorAt(prog.mem[s].buffer, 0), c.phase)
 
 proc semTypeSectionImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let startCursor = n
   let nameCursor = n.childCursor
+  let deferred = c.phase == SemcheckBodies and nameCursor.kind == SymbolDef and
+    prog.mem.signatureDeferred(nameCursor.symId)
+  var deferType = false
   if nameCursor.kind == SymbolDef and isEarlyCheckedType(c, nameCursor.symId):
     # a concept that a child declared earlier in the section inherits from was
     # checked then; checking it again would declare a second `Self`. Likewise
@@ -2509,7 +2531,7 @@ proc semTypeSectionImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
       # symbol is injected, add it to scope
       delayed.status = OkNew
 
-    if c.phase == SemcheckSignatures or
+    if c.phase == SemcheckSignatures or deferred or
         (delayed.status in {OkNew, OkExistingFresh} and
           c.phase != SemcheckTopLevelSyms):
       # body:
@@ -2518,6 +2540,10 @@ proc semTypeSectionImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
       else:
         let typeStart = dest.len
         c.typesInProgress.add delayed.s.name
+        let canDefer = c.routine.canDeferTypes
+        let unresolved = c.routine.unresolvedTypes
+        c.routine.canDeferTypes = c.phase == SemcheckSignatures and
+          c.currentScope.kind == ToplevelScope and c.routine.kind == NoSym
         case n.typeKind
         of EnumT, HoleyEnumT:
           semEnumType(c, dest, n, delayed.s.name, beforeExportMarker, crucial.size)
@@ -2544,6 +2570,9 @@ proc semTypeSectionImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
            DistinctT, ItertypeT, RangetypeT, UarrayT, SetT, AutoT, SymkindT, TypekindT, TypedescT,
            UntypedT, TypedT, CstringT, PointerT, OrdinalT, PluginCallT:
           semLocalTypeImpl c, dest, n, InTypeSection, typeIsExported, ownerSym
+        deferType = c.routine.unresolvedTypes != unresolved
+        c.routine.canDeferTypes = canDefer
+        c.routine.unresolvedTypes = unresolved
         discard c.typesInProgress.pop()
         if c.inGenericDefinition == 0:
           # a cycle is found once its last member is checked: every other
@@ -2604,7 +2633,10 @@ proc semTypeSectionImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     c.buildErr dest, delayed.info, "attempt to redeclare: " & pool.strings[delayed.lit]
     return
 
-  publish c, dest, delayed.s.name, declStart
+  if deferType:
+    programs.publish delayed.s.name, dest, declStart, SemcheckSignatureDeferred
+  else:
+    publish c, dest, delayed.s.name, declStart
 
   if isRefPtrObj:
     if c.phase > SemcheckTopLevelSyms:
@@ -2663,7 +2695,7 @@ proc semUnpackDecl(c: var SemContext; dest: var TokenBuf; it: var Item) =
   of SemcheckTopLevelSyms:
     dest.takeTree it.n
     return
-  of SemcheckSignaturesInProgress, SemcheckSignatures:
+  of SemcheckSignatureDeferred, SemcheckSignaturesInProgress, SemcheckSignatures:
     var kindTag = it.n
     while kindTag.stmtKind == UnpackdeclS:
       inc kindTag # unpackdecl tag

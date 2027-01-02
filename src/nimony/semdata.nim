@@ -26,6 +26,9 @@ type
     kind*: SymKind
     sym*: SymId
     hasDefer*: bool
+    canDeferTypes*: bool
+    unresolvedTypes*: int
+      ## Names left for the body pass because a toplevel template may inject them
     inGeneric*, inLoop*, inBlock*, inInst*, inExcept*: int
     inTypeof*: int
       ## > 0 while the operand of a `typeof` is checked: there a `for` loop
@@ -254,7 +257,7 @@ type
       ## syms of type instantiations to add their declarations to module
     pendingSumtypes*: TokenBuf
       ## synthesized oneof type declarations to emit at module end: those of
-      ## generic instances and of early checked types (`tryTypeObjectEarly`)
+      ## generic instances and of early checked types (`tryCheckDeclEarly`)
     declSumtypes*: TokenBuf
       ## the oneof types synthesized for the type declaration being checked;
       ## `semTypeSection` emits them right after it, so that they share its

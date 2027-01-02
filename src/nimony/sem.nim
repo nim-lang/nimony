@@ -650,6 +650,9 @@ proc fetchSym*(c: var SemContext; s: SymId): Sym =
   while it != nil:
     for sym in it.tab.getOrDefault(identifier):
       if sym.name == s:
+        # A call may precede the routine whose signature needed an injected type
+        if sym.kind in RoutineKinds and c.phase == SemcheckBodies and prog.mem.signatureDeferred(s):
+          discard loadSymWithPhase(c, s, SemcheckSignatures)
         return sym
     it = it.up
 
@@ -1196,6 +1199,12 @@ proc bindSubsInvokeArgs(c: var SemContext; decl: TypeDecl; buf: var TokenBuf;
   else:
     result = initTable[SymId, Cursor]()
 
+proc objectDeclForFields(c: var SemContext; s: SymId): TypeDecl =
+  # A field may name a type injected after the signature pass
+  if c.phase == SemcheckBodies and prog.mem.signatureDeferred(s):
+    discard loadSymWithPhase(c, s, SemcheckBodies)
+  result = getTypeSection(s)
+
 proc findObjFieldAux(c: var SemContext; t: Cursor; name: StrId; bindings: Table[SymId, Cursor]; level = 0): ObjField =
   assert t.typeKind == ObjectT
   var n = t
@@ -1223,7 +1232,7 @@ proc findObjFieldAux(c: var SemContext; t: Cursor; name: StrId; bindings: Table[
       inc baseType
     let baseInvokeArgs = skipInvoke(baseType)
     if baseType.isSymbol:
-      let decl = getTypeSection(baseType.symId)
+      let decl = objectDeclForFields(c, baseType.symId)
       if decl.kind != TypeY:
         error "invalid parent object type", baseType
       let objType = decl.objBody
@@ -1412,7 +1421,7 @@ proc tryBuiltinDot(c: var SemContext; dest: var TokenBuf; it: var Item; lhs: Ite
       inc root
     let invokeArgs = skipInvoke(root)
     if root.isSymbol:
-      let decl = getTypeSection(root.symId)
+      let decl = objectDeclForFields(c, root.symId)
       if decl.kind == TypeY:
         var objType = decl.body
         # old ref object types:
@@ -1650,7 +1659,9 @@ proc semContinue(c: var SemContext; dest: var TokenBuf; it: var Item) =
 const NestedExportErr = "only toplevel declarations can be exported"
 
 proc isNestedExport(c: var SemContext; n: Cursor): bool =
-  n.isIdent and pool.strings[n.strId] == "x" and c.currentScope.kind != ToplevelScope
+  # A template's declarations are checked in the scope of each expansion
+  n.isIdent and pool.strings[n.strId] == "x" and
+    c.currentScope.kind != ToplevelScope and c.routine.kind != TemplateY
 
 proc handleExportMarker(c: var SemContext; dest: var TokenBuf; n: var Cursor): bool =
   result = false
@@ -1658,7 +1669,7 @@ proc handleExportMarker(c: var SemContext; dest: var TokenBuf; n: var Cursor): b
     dest.addSubtree n
     inc n
   elif n.isIdent and pool.strings[n.strId] == "x":
-    if c.currentScope.kind != ToplevelScope:
+    if isNestedExport(c, n):
       buildErr c, dest, n.info, NestedExportErr
     else:
       result = true
@@ -1942,6 +1953,9 @@ proc semTypeSym(c: var SemContext; dest: var TokenBuf; s: Sym; info: NifLineInfo
         c.typesInProgress.add s.name
         semLocalTypeImpl c, dest, t, context
         discard c.typesInProgress.pop()
+  elif s.kind == NoSym and c.routine.canDeferTypes and c.phase == SemcheckSignatures:
+    # Keep the identifier for the body pass, after toplevel template calls
+    inc c.routine.unresolvedTypes
   else:
     # non type symbol, treat as expression
     # mirror semTypeExpr but just call semExprSym
@@ -3097,7 +3111,7 @@ proc semWhen(c: var SemContext; dest: var TokenBuf; it: var Item) =
     # but this was already not possible in original Nim
     dest.takeTree it.n
     return
-  of SemcheckSignaturesInProgress, SemcheckSignatures,
+  of SemcheckSignatureDeferred, SemcheckSignaturesInProgress, SemcheckSignatures,
      SemcheckBodiesInProgress, SemcheckBodies:
     discard
 
@@ -5565,7 +5579,7 @@ proc buildObjConstrImpl(c: var SemContext; dest: var TokenBuf; st: var ObjInitSt
       let parentInvokeArgs = skipInvoke(parentImpl)
       var parentDecl = default(TypeDecl)
       if parentImpl.isSymbol:
-        parentDecl = getTypeSection(parentImpl.symId)
+        parentDecl = objectDeclForFields(c, parentImpl.symId)
         if parentDecl.kind == TypeY:
           parentImpl = parentDecl.objBody
         else:

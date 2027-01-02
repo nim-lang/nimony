@@ -578,6 +578,16 @@ proc declareSym*(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
         dest.addSymDef(s.name, info)
         result = OkNew
 
+proc declSym(c: var SemContext; lit: StrId; kind: SymKind; marker: Cursor): SymId =
+  # A template's exported name must stay out of the defining module's index.
+  # expandTemplateImpl promotes it to a global at a toplevel expansion
+  if c.routine.kind == TemplateY and marker.isIdent and pool.strings[marker.strId] == "x":
+    var name = pool.strings[lit]
+    c.makeLocalSym(name)
+    result = pool.symId(name)
+  else:
+    result = identToSym(c, lit, kind)
+
 proc declareOverloadableSym*(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymKind): (SymId, SymStatus) =
   let info = it.n.info
   if it.n.isSymbolDef:
@@ -592,7 +602,7 @@ proc declareOverloadableSym*(c: var SemContext; dest: var TokenBuf; it: var Item
       c.buildErr dest, info, "identifier expected"
       result = (SymId(0), ErrNoIdent)
     else:
-      result = (identToSym(c, lit, kind), OkNew)
+      result = (declSym(c, lit, kind, it.n), OkNew)
       let s = Sym(kind: kind, name: result[0],
                   pos: dest.len)
       addOverloadable(c.currentScope, lit, s)
@@ -622,7 +632,9 @@ proc handleSymDef*(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: S
       dest.addSymDef(def, info)
       inc n
     else:
-      let def = identToSym(c, lit, kind)
+      var marker = n
+      inc marker
+      let def = declSym(c, lit, kind, marker)
       let s = Sym(kind: kind, name: def,
                   pos: dest.len)
       result = DelayedSym(status: OkNew, lit: lit, s: s, info: info)
@@ -655,7 +667,7 @@ proc handleSymDef*(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: S
       c.buildErr dest, info, "identifier expected"
       result = DelayedSym(status: ErrNoIdent, info: info)
     else:
-      let def = identToSym(c, lit, kind)
+      let def = declSym(c, lit, kind, n)
       let s = Sym(kind: kind, name: def,
                   pos: dest.len)
       result = DelayedSym(status: OkNew, lit: lit, s: s, info: info)

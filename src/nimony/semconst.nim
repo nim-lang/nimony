@@ -110,7 +110,7 @@ proc semConstStrExprIgnoreTopLevel*(c: var SemContext; dest: var TokenBuf; n: va
   of SemcheckTopLevelSyms:
     # XXX `const`s etc are not evaluated yet
     dest.takeTree n
-  of SemcheckSignaturesInProgress, SemcheckSignatures,
+  of SemcheckSignatureDeferred, SemcheckSignaturesInProgress, SemcheckSignatures,
      SemcheckBodiesInProgress, SemcheckBodies:
     semConstStrExpr(c, dest, n)
 
