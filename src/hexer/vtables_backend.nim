@@ -110,10 +110,9 @@ proc evalOnce(c: var Context; dest: var TokenBuf; n: var Cursor): TempLoc =
   c.needsXelim = true
 
   dest.addParLe(ExprX, info) # will be closed with closeTemp
+  let symId = pool.symId("`vtableTemp." & $c.tmpCounter)
+  inc c.tmpCounter
   copyIntoKind dest, StmtsS, info:
-    let symId = pool.symId("`vtableTemp." & $c.tmpCounter)
-    inc c.tmpCounter
-
     copyIntoKind dest, VarS, info:
       addSymDef dest, symId, info
       dest.addEmpty2 info # export marker, pragma
@@ -505,6 +504,8 @@ proc trInstanceofImpl(c: var Context; dest: var TokenBuf; x, typ: Cursor; info: 
         dest.addParPair(PointerT, info)
         useTemp dest, xTemp, info
       dest.addParPair(NilX, info)
+  # the class data (level and hash)
+  let (level, h) = classData(typ)
   copyIntoKind dest, ExprX, info:
     copyIntoKind dest, StmtsS, info:
       copyIntoKind dest, VarS, info:
@@ -517,8 +518,6 @@ proc trInstanceofImpl(c: var Context; dest: var TokenBuf; x, typ: Cursor; info: 
         useTemp tempUseBuf, xTemp, info
         genVtableField c, dest, beginRead(tempUseBuf), ClassInfo(root: xRoot, level: xLevel, ptrKind: xk), info
 
-      # Get the class data (level and hash)
-      let (level, h) = classData(typ)
 
     # Create the AndX expression for the range check and hash comparison
     copyIntoKind dest, AndX, info:
@@ -594,6 +593,7 @@ proc trBaseobj(c: var Context; dest: var TokenBuf; nn: var Cursor) =
     let x = n
     skip n # skip expression
     c.needsXelim = true
+    var buf = createTokenBuf(3)
     copyIntoKind dest, ExprX, info:
       copyIntoKind dest, StmtsS, info:
         let tmp = needsTemp(c, x)
@@ -623,7 +623,6 @@ proc trBaseobj(c: var Context; dest: var TokenBuf; nn: var Cursor) =
           # register so trInstanceofImpl's getType on the (deref'd) temp resolves
           c.typeCache.registerLocalPtrOf(tmp.sym, VarY, xt)
 
-        var buf = createTokenBuf(3)
         if tmp.kind == UsesTempPtr:
           copyIntoKind buf, DerefX, info:
             buf.addSymUse tmp.sym, info

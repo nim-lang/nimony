@@ -592,10 +592,10 @@ proc genInstrLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
 proc genCallWithType(c: var LLVMCode; n: var Cursor; retType: LLType;
     result: var LLValue) =
   let callInfo = n.info
+  var callee = LLValue()
+  var calleeExtern = ""
+  var args: seq[LLValue] = @[]
   n.into:
-
-    var callee = LLValue()
-    var calleeExtern = ""
     if n.kind == Symbol:
       let calleeSym = n.symId
       c.requestedSyms.incl calleeSym
@@ -611,7 +611,6 @@ proc genCallWithType(c: var LLVMCode; n: var Cursor; retType: LLType;
     else:
       genExprLLVM(c, n, callee)
 
-    var args: seq[LLValue] = @[]
     while n.hasMore:
       var arg = LLValue(); genExprLLVM(c, n, arg)
       args.add arg

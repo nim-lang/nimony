@@ -35,6 +35,7 @@
 ## wasm renderer refuses them by name; the code generator does not produce them
 ## for a wasm build.
 
+import "../lib/codeblock"
 import std / [assertions]
 import nifcore
 
@@ -162,7 +163,7 @@ proc openTree*(b: var TokenBuf; t: WebTag) {.inline.} =
   assert t != NoTag, "openTree: NoTag is a sentinel, not a tag"
   b.openTag tagOf(t)
 
-template tree*(b: var TokenBuf; t: WebTag; body: untyped) =
+template tree*(b: var TokenBuf; t: WebTag; body: CodeBlock) =
   ## `openTree`/`closeTag` as one unit — the grammar reads as the tree it
   ## builds: `b.tree Add: b.width(wI32); …`.
   b.openTree t
@@ -193,7 +194,7 @@ proc lit*(b: var TokenBuf; t: WebTag) {.inline.} =
   b.openTree t
   b.closeTag
 
-template cvtNode*(b: var TokenBuf; fromW, toW: WidthCode; body: untyped) =
+template cvtNode*(b: var TokenBuf; fromW, toW: WidthCode; body: CodeBlock) =
   ## A width move: both widths ride along, then the operand.
   b.openTree Cvt
   b.width fromW
@@ -201,7 +202,7 @@ template cvtNode*(b: var TokenBuf; fromW, toW: WidthCode; body: untyped) =
   body
   b.closeTag
 
-template reintNode*(b: var TokenBuf; fromW, toW: WidthCode; body: untyped) =
+template reintNode*(b: var TokenBuf; fromW, toW: WidthCode; body: CodeBlock) =
   ## A bit-level reinterpretation.
   b.openTree Reint
   b.width fromW

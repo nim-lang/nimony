@@ -25,6 +25,7 @@
 ## Ported from `src/wip/native/analyser.nim` to the nifcore cursor API; keyed
 ## by symbol *name* (nifcore has no stable SymId for inline-short symbols).
 
+import "../../lib/codeblock"
 import std / syncio
 import std / [tables, sets, assertions, os, strutils, envvars]
 import nifcore
@@ -290,7 +291,7 @@ proc addWeight(w: var int; x: int) {.inline.} =
 proc posOf(c: Context; cur: Cursor): int {.inline.} =
   cursorToPosition(c.buf[], cur)
 
-template iterStmts(c: var Context; n: var Cursor; body: untyped) =
+template iterStmts(c: var Context; n: var Cursor; body: CodeBlock) =
   ## Walk a statement list, recording each child statement's end position in the
   ## *current* scope frame (`stmtEnd[^1]`) — the granularity of a local's coarse
   ## `freeAfter`. A `stmts` is NOT a variable scope, so it shares the enclosing
@@ -312,7 +313,7 @@ template iterStmts(c: var Context; n: var Cursor; body: untyped) =
   c.stmtStart[c.stmtStart.len - 1] = oldStart
   c.stmtEnd[c.stmtEnd.len - 1] = oldEnd
 
-template scopeFrame(c: var Context; body: untyped) =
+template scopeFrame(c: var Context; body: CodeBlock) =
   ## Push the `stmtEnd` frame for a variable scope (a `scope`, or the proc body) —
   ## the unit `freeAfter`/`frameIdx` are measured in, one per `openScope`.
   c.stmtEnd.add 0

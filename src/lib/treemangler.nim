@@ -7,7 +7,9 @@
 ## Turn NIF trees into identifiers. See the spec section "NIF trees as identifiers"
 ## for the used algorithm.
 
+import codeblock
 import std / [assertions, hashes, tables, formatfloat, strutils]
+export codeblock
 
 type
   Mangler* = object ## In the end `extract` must be called.
@@ -191,7 +193,7 @@ func endTree*(b: var Mangler) =
   undoWhitespace b
   b.put 'Z'
 
-template withTree*(b: var Mangler; kind: string; body: untyped) =
+template withTree*(b: var Mangler; kind: string; body: CodeBlock) =
   ## Convenience template that wraps `body` around `addTree` and `endTree`
   ## calls.
   addTree b, kind

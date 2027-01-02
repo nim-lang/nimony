@@ -29,6 +29,7 @@
 ## linear memory — a global at its static address, a local in the function's
 ## shadow-stack frame — and its "value" is its address, exactly as in C.
 
+import "../lib/codeblock"
 import std / [tables, sets, strutils, assertions, algorithm]
 import nifcore, nifcdecl, symparser
 import webnif, diag
@@ -2293,7 +2294,7 @@ proc newTemp(g: var WebGen; w: WidthCode): SymId =
   result = tmpName(g)
   g.p.temps.add (result, w)
 
-template setLocal(g: var WebGen; name: SymId; body: untyped) =
+template setLocal(g: var WebGen; name: SymId; body: CodeBlock) =
   ## `(assign NAME VALUE)` with VALUE built by `body`.
   g.outp.openTree Assign
   g.outp.symUse name

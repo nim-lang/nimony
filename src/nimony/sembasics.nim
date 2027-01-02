@@ -6,6 +6,7 @@
 
 ## Lots of basic helpers for semantic checking.
 
+import "../lib/codeblock"
 import std / [tables, sets, hashes, syncio, formatfloat, assertions]
 include ".." / lib / nifprelude
 include ".." / lib / compat2
@@ -24,7 +25,7 @@ type
     FindAll, FindOverloads, InnerMost
 
 template buildTree*(dest: var TokenBuf; kind: StmtKind|ExprKind|TypeKind|SymKind|NimonyOther;
-                    info: NifLineInfo; body: untyped) =
+                    info: NifLineInfo; body: CodeBlock) =
   addParLe(dest, kind, info)
   body
   dest.addParRi()
@@ -249,7 +250,7 @@ func openScope*(c: var SemContext) =
 func closeScope*(c: var SemContext) =
   c.currentScope = c.currentScope.up
 
-template withNewScope*(c: var SemContext; body: untyped) =
+template withNewScope*(c: var SemContext; body: CodeBlock) =
   openScope(c)
   try:
     body
@@ -261,7 +262,7 @@ template withNewScope*(c: var SemContext; body: untyped) =
 func pushErrorContext*(c: var SemContext; info: NifLineInfo) = c.instantiatedFrom.add info
 func popErrorContext(c: var SemContext) = discard c.instantiatedFrom.pop
 
-template withErrorContext*(c: var SemContext; info: NifLineInfo; body: untyped) =
+template withErrorContext*(c: var SemContext; info: NifLineInfo; body: CodeBlock) =
   pushErrorContext(c, info)
   try:
     body

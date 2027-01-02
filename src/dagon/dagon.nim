@@ -8,6 +8,7 @@
 ## generation. It reads a post-sem `.sc.nif` and emits one rendered file per
 ## module — either HTML or a NIF tree mirroring the same structure.
 
+import "../lib/codeblock"
 import std / [parseopt, os, strutils, syncio, assertions, algorithm, tables]
 
 include ".." / lib / nifprelude
@@ -285,7 +286,7 @@ proc declAnchor(sym: SymId): string =
   ## produced by `symHref`, so internal links land cleanly.
   urlEscape(pool.symString(sym))
 
-template emitDeclItem(b: var HtmlBuilder; sym: SymId; body: untyped) =
+template emitDeclItem(b: var HtmlBuilder; sym: SymId; body: CodeBlock) =
   ## `<li id="…"><code>…</code></li>` (or NIF `(li "anchor" (code …))`).
   let anchorId = declAnchor(sym)
   case b.format

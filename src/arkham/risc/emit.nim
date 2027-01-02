@@ -21,6 +21,7 @@
 ## and `thumbimm` (the shared `src/common` twins of nifasm's encoders) are
 ## consulted rather than guessed.
 
+import "../../lib/codeblock"
 import std / syncio
 import std / [assertions, tables, sets, strutils]
 import nifcore, nifcdecl
@@ -1141,7 +1142,7 @@ proc nonZeroTo01*(g: var CodeGen; r: Reg) =
 proc emBr*(g: var CodeGen; tag: RiscInst; name: SymId) =
   g.ab.tree tag: g.ab.sym name              # (b L) / (beq L) / …
 
-template emitLoop*(g: var CodeGen; body: untyped) =
+template emitLoop*(g: var CodeGen; body: CodeBlock) =
   ## Structured infinite loop `(loop (stmts …))`: nifasm emits the back-edge INTERNALLY,
   ## so no backward branch reaches the asm-NIF (keeps "every branch forward, back-edges
   ## are loops" true). `body` must branch FORWARD to a break/exit label defined AFTER the
@@ -1259,7 +1260,7 @@ proc bridgeOverDeclared*(g: CodeGen) {.noinline.} =
   bridges.bridgeOverDeclared(g, g.liveBridges())
 
 template withBridges*(g: var CodeGen; demand: BridgeDemand; what: string;
-                      body: untyped) =
+                      body: CodeBlock) =
   ## Declare this step's transient demand around the takes that realise it.
   ## `bdTransient` is the DEFAULT — every recursive emit entry opens one — so only
   ## a step that holds two or three at once needs to say so. Placing the

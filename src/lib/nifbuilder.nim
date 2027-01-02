@@ -11,9 +11,11 @@ when defined(nimony):
   # `finish` and the next `reserve`; the nil analysis cannot follow that through
   # `beginStore`. Same reason `bif` sets it.
   {.feature: "lenientnils".}
+import codeblock
 import std / [assertions, syncio, formatfloat, math]
 from std / strutils import endsWith
 import vfs
+export codeblock
 export vfs.FileWriteMode
 
 type
@@ -439,7 +441,7 @@ proc endTree*(b: var Builder) =
   undoWhitespace b
   b.put ')'
 
-template withTree*(b: var Builder; kind: string; body: untyped) =
+template withTree*(b: var Builder; kind: string; body: CodeBlock) =
   ## Convenience template that wraps `body` around `addTree` and `endTree`
   ## calls.
   addTree b, kind

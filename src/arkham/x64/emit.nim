@@ -21,6 +21,7 @@
 ## or invert one), because they are pure lookup and everything branch-shaped
 ## needs them.
 
+import "../../lib/codeblock"
 import std / syncio
 import std / [assertions, tables, sets]
 import nifcore, nifcdecl
@@ -330,7 +331,7 @@ proc emJmp*(g: var CodeGen; name: SymId) =
 proc emJcc*(g: var CodeGen; tag: X64Inst; name: SymId) =
   g.ab.tree tag: g.ab.sym name
 
-template emitLoop*(g: var CodeGen; body: untyped) =
+template emitLoop*(g: var CodeGen; body: CodeBlock) =
   ## Structured infinite loop `(loop (stmts …))`: nifasm emits the back-edge INTERNALLY,
   ## so no backward `jmp` reaches the asm-NIF (keeps the "every jmp forward, back-edges
   ## are loops" invariant). `body` must jump FORWARD to a break/exit label defined AFTER
@@ -720,7 +721,7 @@ proc stagingFreeNow*(g: var CodeGen; exclude: set[Reg]): int =
 export bridges
 
 template withBridges*(g: var CodeGen; demand: BridgeDemand; what: string;
-                      body: untyped) =
+                      body: CodeBlock) =
   ## Declare this step's transient demand around the takes that realise it — the
   ## x86-64 twin of the RISC template, answering `core/bridges` with THIS target's
   ## numbers: a dynamic capacity and a guarantee of one.

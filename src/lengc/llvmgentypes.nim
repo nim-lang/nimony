@@ -789,10 +789,15 @@ proc genGlobalConstr(c: var LLVMCode; n: var Cursor;
     of OconstrC:
       var resultTyp: LLType = nil
       var resultVal: string = ""
+      var packed = false
+      var fieldTypes: seq[LLType] = @[]
+      var typeParts: seq[LLType] = @[]
+      var valParts: seq[string] = @[]
+      var usedNifTypes: seq[Cursor] = @[]
       n.into:
         let typeSym = n
-        let fieldTypes = getStructFieldTypes(c, n)
-        let packed = isPackedType(c, n)
+        fieldTypes = getStructFieldTypes(c, n)
+        packed = isPackedType(c, n)
         var fieldNifTypes: seq[Cursor] = @[]
         if n.kind == Symbol:
           let d = c.m.getDeclOrNil(n.symId)
@@ -848,9 +853,6 @@ proc genGlobalConstr(c: var LLVMCode; n: var Cursor;
                   else:
                     skip body
         skip n # type
-        var typeParts: seq[LLType] = @[]
-        var valParts: seq[string] = @[]
-        var usedNifTypes: seq[Cursor] = @[]
         var fieldIdx = 0
         while n.hasMore:
           if n.substructureKind == KvU:

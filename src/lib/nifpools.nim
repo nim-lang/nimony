@@ -33,10 +33,12 @@
 when defined(nimony):
   {.feature: "assumeSync".}  # compiler-internal globals; single threaded
 
+import codeblock
 import std / assertions
 import nifcore
 import comesfrom
 import nifroles
+export codeblock
 export nifroles
 # Template-expansion provenance rides in the line-info filename, so every
 # consumer of a filename may need to strip it (`realFile`). Plain string
@@ -203,11 +205,11 @@ proc setSymId*(dest: var NifToken; sym: SymId) {.inline.} =
 
 # `buildTree` with an explicit info argument (classic signature). nifcore's own
 # `buildTree` takes no info; these thread it through `addParLe`.
-template buildTree*(dest: var TokenBuf; tag: TagId; info: NifLineInfo; body: untyped) =
+template buildTree*(dest: var TokenBuf; tag: TagId; info: NifLineInfo; body: CodeBlock) =
   addParLe(dest, tag, info)
   body
   addParRi(dest)
-template buildTree*[T: enum](dest: var TokenBuf; tag: T; info: NifLineInfo; body: untyped) =
+template buildTree*[T: enum](dest: var TokenBuf; tag: T; info: NifLineInfo; body: CodeBlock) =
   addParLe(dest, cast[TagId](uint32(ord(tag))), info)
   body
   addParRi(dest)
@@ -381,13 +383,13 @@ template linearScan*(n: var Cursor; body: untyped) =
         body
       inc n
 
-template copyInto*(dest: var TokenBuf; tag: TagId; info: NifLineInfo; body: untyped) =
+template copyInto*(dest: var TokenBuf; tag: TagId; info: NifLineInfo; body: CodeBlock) =
   {.nifWrap.}
   addParLe(dest, tag, info)
   body
   closeTag(dest)
 
-template copyIntoUnchecked*(dest: var TokenBuf; tag: string; info: NifLineInfo; body: untyped) =
+template copyIntoUnchecked*(dest: var TokenBuf; tag: string; info: NifLineInfo; body: CodeBlock) =
   {.nifWrap.}
   addParLe(dest, globalTags.registerTag(tag), info)
   body
