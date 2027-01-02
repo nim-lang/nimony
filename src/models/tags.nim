@@ -380,6 +380,7 @@ type
     AlwaysTagId
     SupportsCopyMemTagId
     OptionkeyTagId
+    WarningTagId
     HasViewTagId
 const
   TagData*: array[TagEnum, (string, int)] = [
@@ -761,5 +762,6 @@ const
     ("always", 375),
     ("supportsCopyMem", 376),
     ("optionkey", 377),
-    ("hasView", 378)
+    ("warning", 378),
+    ("hasView", 379)
   ]

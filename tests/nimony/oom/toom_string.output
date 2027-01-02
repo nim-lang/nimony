@@ -1,9 +1,9 @@
 small: hi there oom=false
 big oom=true
 big len ok=true
-cookie ok=true
+big is empty=true
 thread saw oom=true
-revived len ok=true oom=false
+revived ok=true oom=false
 seq len=3 10 20 30
 seq after add: 4 40
 still running

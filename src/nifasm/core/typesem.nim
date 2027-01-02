@@ -52,6 +52,9 @@ proc parsePtrType(kind: TypeKind; n: var Cursor; scope: sink Scope; ctx: var Gen
 proc parseParams*(n: var Cursor; scope: sink Scope; ctx: var GenContext): seq[Param]
 proc parseResult*(n: var Cursor; scope: sink Scope; ctx: var GenContext): seq[Param]
 proc parseExtprocSig*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
+proc parseSignature*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
+proc readDeclaredType*(ctx: var GenContext; sym: Symbol)
+proc readBehindLater(ctx: var GenContext; scope: sink Scope; t: Type; at: Cursor)
 proc parseUnionBody*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
 proc resolveForeignSym(ctx: var GenContext; modname, fullName: string;
                         scope: sink Scope; n: Cursor): Symbol
@@ -272,6 +275,43 @@ proc allocTlsSlotX64*(ctx: var GenContext; sym: Symbol; decl: Cursor) =
     ctx.tlsInits.add (off: int64(sym.offset), val: getInt(lc.val),
                       size: asmSizeOf(sym.typ))
 
+proc readBehind(ctx: var GenContext; scope: sink Scope; t: Type; at: Cursor) =
+  ## Fill in the pointee or the signature of `t`, which is spelled out at `at`.
+  var c = at
+  if t.kind == ProcT:
+    t[] = parseSignature(c, scope, ctx)[]
+  else:
+    t.base = parseType(c, scope, ctx)
+
+proc readBehindLater(ctx: var GenContext; scope: sink Scope; t: Type; at: Cursor) =
+  ## A pointer is 8 bytes whatever is behind it, so a type declaration does not
+  ## wait for that: it may name the very type that is being read.
+  if ctx.typesBeingRead > 0: ctx.behind.add (t, at)
+  else: readBehind(ctx, scope, t, at)
+
+proc resolveTypeDecl(ctx: var GenContext; sym: Symbol; body: Cursor) =
+  ## Read the body of `sym`'s `(type …)`, then what its pointers and proc types
+  ## left for later.
+  sym.typeState = tsReading
+  inc ctx.typesBeingRead
+  var c = body
+  sym.typ = parseType(c, ctx.rootScope, ctx)
+  sym.typeState = tsRead
+  if ctx.typesBeingRead == 1:
+    while ctx.behind.len > 0:
+      let (t, at) = ctx.behind.pop()
+      readBehind(ctx, ctx.rootScope, t, at)
+  dec ctx.typesBeingRead
+
+proc readDeclaredType*(ctx: var GenContext; sym: Symbol) =
+  ## Read `sym` now if it is only declared so far. Only a type of the main module
+  ## can be: a foreign one is read as soon as its name is followed.
+  if sym.typeState == tsDeclared:
+    var c = cursorAt(ctx.modules.getOrQuit(MainModuleName).buf, sym.declStart)
+    inc c                                 # enter: type tag → name
+    inc c
+    resolveTypeDecl(ctx, sym, c)
+
 proc resolveForeignSym(ctx: var GenContext; modname, fullName: string; scope: sink Scope; n: Cursor): Symbol =
   ## Resolve ONE foreign declaration by following its qualified name through the
   ## shared `nifmodules` loader: `getDecl` jumps to the indexed byte offset and
@@ -293,37 +333,15 @@ proc resolveForeignSym(ctx: var GenContext; modname, fullName: string; scope: si
     inc c                                 # enter: type tag → name
     if c.kind != SymbolDef: return nil
     discard getSymDef(c)                  # advance past the name
-    # Define a placeholder BEFORE parsing the body so a self/mutually-recursive
-    # by-value reference inside it (e.g. a proctype field whose result names this
-    # very type) resolves to this symbol instead of recursing back into here. The
-    # placeholder is filled in place, so the captured reference observes the
-    # resolved type.
     result = Symbol(name: ctx.symIdOf(fullName), kind: skType, typ: Type(kind: ErrorT),
                     isForeign: true, moduleName: modname)
     ctx.rootScope.define(result)
-    var parsed: Type
-    if c.kind == TagLit and c.tag == ObjectTagId:
-      parsed = parseObjectBody(c, scope, ctx)
-    elif c.kind == TagLit and c.tag == UnionTagId:
-      parsed = parseUnionBody(c, scope, ctx)
-    else:
-      parsed = parseType(c, scope, ctx)
-    result.typ[] = parsed[]
+    resolveTypeDecl(ctx, result, c)
   of ProcD:
     inc c
     if c.kind != SymbolDef: return nil
     discard getSymDef(c)
-    var procTyp = Type(kind: ProcT, params: @[], results: @[], clobbers: {})
-    block:
-      let sig = takeSig(c)
-      if sig.hasParams:
-        var p = sig.params; procTyp.params = parseParams(p, scope, ctx)
-      if sig.hasResult:
-        var r = sig.res; procTyp.results = parseResult(r, scope, ctx)
-      if sig.hasClobber:
-        var cl = sig.clobber
-        procTyp.clobbers = parseClobbers(cl, procTyp.clobbersA64, procTyp.clobbersM, procTyp.clobbersAvr, procTyp.clobbersRv)
-        procTyp.hasClobberDecl = true
+    let procTyp = parseSignature(c, scope, ctx)
     result = Symbol(name: ctx.symIdOf(fullName), kind: skProc, typ: procTyp, offset: -1,
                     isForeign: true, moduleName: modname)
     ctx.rootScope.define(result)
@@ -405,17 +423,7 @@ proc resolveForeignSym(ctx: var GenContext; modname, fullName: string; scope: si
     inc c
     if c.kind != SymbolDef: return nil
     discard getSymDef(c)
-    var procTyp = Type(kind: ProcT, params: @[], results: @[], clobbers: {})
-    block:
-      let sig = takeSig(c)
-      if sig.hasParams:
-        var p = sig.params; procTyp.params = parseParams(p, scope, ctx)
-      if sig.hasResult:
-        var r = sig.res; procTyp.results = parseResult(r, scope, ctx)
-      if sig.hasClobber:
-        var cl = sig.clobber
-        procTyp.clobbers = parseClobbers(cl, procTyp.clobbersA64, procTyp.clobbersM, procTyp.clobbersAvr, procTyp.clobbersRv)
-        procTyp.hasClobberDecl = true
+    let procTyp = parseSignature(c, scope, ctx)
     let sysNr = if c.kind == IntLit: int(getInt(c)) else: 0
     result = Symbol(name: ctx.symIdOf(fullName), kind: skSysProc, typ: procTyp, offset: sysNr,
                     isForeign: true, moduleName: modname)
@@ -476,22 +484,22 @@ proc parsePtrType(kind: TypeKind; n: var Cursor; scope: sink Scope; ctx: var Gen
   ## `resolvedBase`). An already-defined symbol also resolves `base` eagerly; a
   ## genuine forward reference (pointee declared later in the still-loading
   ## module, e.g. `(ptr Rtti)`) leaves `base` nil until forced. A structural
-  ## pointee (`(ptr (i 32))`) has no name and is resolved eagerly.
+  ## pointee (`(ptr (i 32))`) has no name and is read by `readBehindLater`.
   var base: Type = nil
   var baseName = ""
   if n.kind == Symbol:
     baseName = getSym(n)
     let sym = scope.lookup(getSymId(n))
     inc n
-    if sym != nil and sym.kind == skType:
+    if sym != nil and sym.kind == skType and sym.typeState == tsRead:
+      # Only a finished one: the others do not have their type yet.
       base = sym.typ          # resolved eagerly, but keep baseName (nominal id)
-  else:
-    base = parseType(n, scope, ctx)
   # Construct with a literal discriminator (Nim can't prove a runtime one safe).
   if kind == AptrT:
     result = Type(kind: AptrT, base: base, baseName: baseName)
   else:
     result = Type(kind: PtrT, base: base, baseName: baseName)
+  if baseName.len == 0: readBehindLater(ctx, scope, result, n)
 
 proc resolvedBase*(t: Type; ctx: var GenContext; n: Cursor): Type =
   ## Return a pointer/aptr's pointee, resolving & memoizing a lazily-recorded
@@ -513,6 +521,9 @@ proc parseType*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
     template name: string = getSym(nameCur)  # for the diagnostics
     if sym == nil or sym.kind != skType:
       error("Unknown type: " & name, n)
+    readDeclaredType(ctx, sym)
+    if sym.typeState == tsReading:
+      error("type contains itself by value", n)
     result = sym.typ
     inc n
   elif n.kind == TagLit:
@@ -550,19 +561,6 @@ proc parseType*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
       let len = getInt(n)
       inc n
       result = Type(kind: ArrayT, elem: elem, len: len)
-    of ProcTagId:
-      # (proc (params ...) (result ...) (clobber ...))
-      var procTyp = Type(kind: ProcT, params: @[], results: @[], clobbers: {})
-      let sig = takeSig(n)
-      if sig.hasParams:
-        var p = sig.params; procTyp.params = parseParams(p, scope, ctx)
-      if sig.hasResult:
-        var r = sig.res; procTyp.results = parseResult(r, scope, ctx)
-      if sig.hasClobber:
-        var cl = sig.clobber
-        procTyp.clobbers = parseClobbers(cl, procTyp.clobbersA64, procTyp.clobbersM, procTyp.clobbersAvr, procTyp.clobbersRv)
-        procTyp.hasClobberDecl = true
-      result = procTyp
     of CTagId:
       # Leng character type `(c N)` — an N-bit UNSIGNED integer for the machine.
       # Unsigned is not cosmetic: `intMemAccess`/`memWidthOpc` derive the extension
@@ -586,36 +584,13 @@ proc parseType*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
       # `(enum BaseType EnumFieldDecl*)` — collapses to its base integer type
       # for codegen; the `efld` children are consumed by the trailing skip.
       result = parseType(n, scope, ctx)
-    of ProctypeTagId:
+    of ProcTagId, ProctypeTagId:
       # `(proctype (params …) (result …)? (clobber …)?)` — a function pointer
       # (8 bytes; see `asmSizeOf`). arkham emits the full ABI signature (not an
       # opaque pointer) so an indirect `(prepare <fnptr> … (call))` resolves its
       # args/result against this, exactly like a direct call to a proc.
-      var ptParams: seq[Param] = @[]
-      var ptResults: seq[Param] = @[]
-      var ptClobbers: set[x86.Register] = {}
-      var ptClobbersA64: set[arm64.Register] = {}
-      var ptClobbersRv: set[rv32.Register] = {}
-      var ptClobbersM: set[thumb2.Register] = {}
-      var ptClobbersAvr: set[avr.Register] = {}
-      var ptHasClobberDecl = false
-      let sig = takeSig(n)
-      if sig.hasParams:
-        var p = sig.params; ptParams = parseParams(p, scope, ctx)
-      if sig.hasResult:
-        var r = sig.res; ptResults = parseResult(r, scope, ctx)
-      if sig.hasClobber:
-        var cl = sig.clobber
-        ptClobbers = parseClobbers(cl, ptClobbersA64, ptClobbersM, ptClobbersAvr, ptClobbersRv)
-        ptHasClobberDecl = true
-      # All four sets are carried, `clobbersM` included: `hasClobberDecl` is what
-      # a caller reads to mean "trust the declared list", so dropping one arch's
-      # half here would turn a declared list into an empty one and tell that
-      # caller the callee destroys nothing.
-      result = Type(kind: ProcT, params: ptParams, results: ptResults, clobbers: ptClobbers,
-                    clobbersA64: ptClobbersA64, clobbersM: ptClobbersM,
-                    clobbersAvr: ptClobbersAvr, clobbersRv: ptClobbersRv,
-                    hasClobberDecl: ptHasClobberDecl)
+      result = Type(kind: ProcT, params: @[], results: @[], clobbers: {})
+      readBehindLater(ctx, scope, result, n)
     else:
       error("Unknown type tag: " & $t, n)
     # Jump to the precomputed node end: this consumes any Leng type qualifiers we
@@ -765,14 +740,26 @@ proc parseExtprocSig*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Ty
   ## arguments spill. arkham declares one for every import on Windows (`emitWinExtproc`)
   ## and on Darwin (the fixed parameters of a `{.varargs.}` one; the variadic tail is laid
   ## out raw by the call site). A bare extern is still accepted for hand-written input.
-  let sig = takeSig(n)
-  if not (sig.hasParams or sig.hasResult or sig.hasClobber): return nil
+  var probe = n
+  let sig = takeSig(probe)
+  if not (sig.hasParams or sig.hasResult or sig.hasClobber):
+    n = probe
+    return nil
+  result = parseSignature(n, scope, ctx)
+
+proc parseSignature*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
+  ## The `(params …)? (result …)? (clobber …)?` at `n` as a `ProcT`, advancing
+  ## `n` past them.
   result = Type(kind: ProcT, params: @[], results: @[], clobbers: {})
+  let sig = takeSig(n)
   if sig.hasParams:
     var p = sig.params; result.params = parseParams(p, scope, ctx)
   if sig.hasResult:
     var r = sig.res; result.results = parseResult(r, scope, ctx)
   if sig.hasClobber:
     var cl = sig.clobber
+    # All four sets are carried: `hasClobberDecl` is what a caller reads to mean
+    # "trust the declared list", so dropping one arch's half would turn a declared
+    # list into an empty one and tell that caller the callee destroys nothing.
     result.clobbers = parseClobbers(cl, result.clobbersA64, result.clobbersM, result.clobbersAvr, result.clobbersRv)
     result.hasClobberDecl = true

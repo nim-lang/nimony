@@ -72,6 +72,16 @@ type
     n*, typ*: Cursor
     kind*: SymKind
 
+  WarningSwitch* = object
+    ## From `info` on, to the next switch in the file, `off` does not warn.
+    info*: NifLineInfo
+    off*: set[WarningKind]
+
+  Warning* = object
+    kind*: WarningKind
+    info*: NifLineInfo
+    msg*: string
+
   SemFlag* = enum
     KeepMagics
     AllowOverloads
@@ -364,6 +374,13 @@ type
       ## Nim's treatment for tooling-only pragmas.
     usingStmtMap*: Table[StrId, TypeCursor] # mapping of identifiers to types declared in using statements
     pragmaStack*: seq[TokenBuf] # used to implement {.push.} and {.pop.}
+    warningsOff*: set[WarningKind]
+      ## what the `warning[Name]: on|off` pragmas seen so far switched off
+    warningStack*: seq[set[WarningKind]]
+      ## the `warningsOff` of the enclosing `{.push.}` sections
+    warningSwitches*: seq[WarningSwitch]
+      ## every change of `warningsOff`, for `semwarnings.recordWarnings`
+    warnings*: seq[Warning] ## what the driver is to print
     executeExpr*: SemExpressionExecutor
     semStmtCallback*: SemStmtCallback
     semGetSize*: SemGetSize
@@ -394,6 +411,9 @@ type
     importSnippets*: TokenBuf ## NIF snippets for import statements (with absolute paths), for use by exprexec
     genericInnerProcs*: HashSet[SymId] # these are special in that they must be instantiated in specific places
     expanded*: TokenBuf
+    foldedUses*: TokenBuf
+      ## the symbols used in the expressions that constant evaluation replaced
+      ## by their values, for `semwarnings.recordWarnings`
     inlinedAlias*: SymId
       ## The first type alias a type's semcheck replaced by its body since this
       ## was reset to `NoSymId`, outside of any template expansion it entered
@@ -512,14 +532,19 @@ proc typeToCursor*(c: var SemContext; buf: TokenBuf; start: int): TypeCursor =
     result = cursorAt(newBuf, 0)
     c.typeMem[key] = newBuf
 
-proc recordSymUsesAux(c: var SemContext; n: var Cursor) =
+proc recordSymUsesAux(uses: var TokenBuf; n: var Cursor) =
   if n.isTagLit:
     n.into:
-      while n.hasMore: recordSymUsesAux(c, n)
+      while n.hasMore: recordSymUsesAux(uses, n)
   else:
     if n.isSymbol and n.info.isValid:
-      c.expanded.addSymUse n.symId, n.info
+      uses.addSymUse n.symId, n.info
     skip n
+
+proc recordFoldedUses*(c: var SemContext; n: Cursor) =
+  ## Records the symbols `n` uses before constant evaluation replaces it.
+  var n = n
+  recordSymUsesAux(c.foldedUses, n)
 
 proc recordSymUses*(c: var SemContext; n: Cursor) =
   ## Records every symbol use within `n` in `c.expanded` so that idetools
@@ -527,7 +552,7 @@ proc recordSymUses*(c: var SemContext; n: Cursor) =
   ## type of an object constructor (re-emitted from the interned type, which
   ## carries the line info of its first use) or `Enum` in `Enum.Field`.
   var n = n
-  recordSymUsesAux(c, n)
+  recordSymUsesAux(c.expanded, n)
 
 template emptyNode*(c: var SemContext): Cursor =
   # XXX find a better solution for this

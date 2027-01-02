@@ -237,6 +237,14 @@ proc emitClz*(dest: var Bytes; rd, rs1: Register) =
   ## split by the caller.
   dest.word encI(OpImm, 1, rn(rd), rn(rs1), 0x600)
 
+proc emitCtz*(dest: var Bytes; rd, rs1: Register) =
+  ## Zbb `ctz`: OP-IMM imm 0x601 (clz 0, ctz 1, cpop 2 under funct7 0110000).
+  dest.word encI(OpImm, 1, rn(rd), rn(rs1), 0x601)
+
+proc emitRevB*(dest: var Bytes; rd, rs1: Register) =
+  ## Zbb `rev.b`: OP-IMM funct3=5, imm 0x698.
+  dest.word encI(OpImm, 5, rn(rd), rn(rs1), 0x698)
+
 # ── RV32I: register-register ALU ────────────────────────────────────────────
 
 proc emitAdd*(dest: var Bytes; rd, rs1, rs2: Register) =

@@ -5561,6 +5561,9 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   if X64 notin row.targets:
     lengError c, "`" & IntrinsicNames[tgt.op] & "` has no x86-64 lowering — " &
               "guard the call with a `when`"
+  let missing = missingExts(g.md, row)
+  if missing != {}:
+    lengError c, missingExtsError(tgt.op, missing)
   when declared(VecOps):
     if tgt.op in VecOps:
       g.emitVecInstr(c, tgt.op, argCurs, dest)

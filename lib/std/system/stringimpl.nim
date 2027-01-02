@@ -16,15 +16,13 @@ const
 
 const LongStringDataOffset = 3 * sizeof(int)  ## byte offset of LongString.data from start
 
-# OOM cookie: a short string, "\nD^OOM\0" (slen=7; "\nD\0", slen=3, on 32-bit) in `bytes`, `more` nil. See `isOom`.
-when defined(bigEndian):
-  const OomBytes*: uint = when sizeof(uint) == 8: 0x070A445E4F4F4D00'u else: 0x030A4400'u
-else:
-  const OomBytes*: uint = when sizeof(uint) == 8: 0x004D4F4F5E440A07'u else: 0x00440A03'u
+const OomBytes* {.deprecated: "a failed allocation leaves the empty string; ask `threadOutOfMem` instead".}: uint = 0'u
+  ## The `bytes` of the string a failed allocation leaves behind.
 
 template strOom(s: var string; failedLen: int) =
+  ## Reports the refused allocation and leaves `s` the empty string. See `isOom`.
   {.cast(noSideEffect).}: oomHandler failedLen
-  s.bytes = OomBytes
+  s.bytes = 0'u
   s.more = nil
 
 # ---- low-level byte accessors ----
@@ -95,9 +93,17 @@ func capacity*(s: string): int =
   elif sl == StaticSlen: s.more.fullLen
   else: PayloadSize
 
-func isOom*(s: string): bool {.inline.} =
-  ## True if `s` is the OOM marker (set by string ops on allocation failure).
-  s.bytes == OomBytes
+func isOom*(s: string): bool {.inline,
+    deprecated: "it cannot tell a failed allocation from an empty string; test `beginStore` for nil or ask `threadOutOfMem`".} =
+  ## True if `s` may be the result of a string operation whose allocation failed.
+  ##
+  ## Such an operation leaves the empty string behind, which by itself cannot be
+  ## told from any other empty string. So this asks for an empty `s` *and* a
+  ## thread that ran out of memory before (see `threadOutOfMem`): once that
+  ## happened, it is also true for strings that are legitimately empty. A
+  ## handler installed by `setOomHandler` that does not call
+  ## `continueAfterOutOfMem` leaves nothing to detect, and this stays false.
+  s.bytes == 0'u and threadOutOfMem()
 
 # ---- hashing ----
 #
@@ -439,7 +445,7 @@ func ensureUniqueLong(s: var string; oldLen, newLen: int) =
       # Sync inline cache after creating new block (use oldLen since new data may not exist yet)
       copyMem(inlinePtrV(s), addr p.data[0], min(oldLen, AlwaysAvail))
     else:
-      # `s` becomes the OOM cookie, so release what it is holding first: only
+      # `s` becomes the empty string, so release what it is holding first: only
       # the heap case owns anything (a static long string is never freed, a
       # short/medium one keeps its chars inline), and `arcDec` covers both the
       # unique owner and a shared one exactly as the success path above does.
@@ -482,7 +488,7 @@ func readRawDataStable*(s: var string; start = 0): ptr UncheckedArray[char] =
 
 func makeUnique(s: var string): bool =
   ## `prepareMutation`, telling whether `s` may now be written in place:
-  ## `false` when the private copy was refused and `s` is the OOM marker.
+  ## `false` when the private copy was refused and `s` is now empty.
   result = true
   let sl = ssLen(s)
   if sl == StaticSlen or (sl == HeapSlen and not isUniqueHeap(s)):
@@ -508,7 +514,7 @@ func makeUnique(s: var string): bool =
 
 func prepareMutation*(s: var string) =
   ## Ensures s's data is uniquely owned (not shared with another string or static).
-  ## On allocation failure `s` becomes the OOM marker (see `isOom`).
+  ## On allocation failure `s` becomes the empty string (see `isOom`).
   discard makeUnique(s)
 
 # ---- beginStore / endStore for bulk writes ----
@@ -524,7 +530,7 @@ func beginStoreLong(s: var string; sl, newLen, start: int): ptr UncheckedArray[c
   else:
     # Already long: resize within heap (no transition back to inline).
     ensureUniqueLong(s, s.more.fullLen, newLen)
-  # Both leave `s` long with a block, or -- refused -- the inline OOM marker
+  # Both leave `s` long with a block, or -- refused -- the empty string
   # with `more` set to nil, and an address computed from that would point at
   # nothing.
   let m = s.more
@@ -541,7 +547,7 @@ func beginStore*(s: var string; newLen: int; start = 0): ptr UncheckedArray[char
   ## To keep the current length, pass `s.len`.
   ##
   ## Returns `nil` when the storage could not be allocated: `s` is then the
-  ## OOM marker (see `isOom`) and nothing may be written.
+  ## empty string (see `isOom`) and nothing may be written.
   let newLen = max(newLen, 0)
   let start = min(max(start, 0), newLen)
   let sl = ssLen(s)
@@ -666,7 +672,7 @@ func shrink*(s: var string; newLen: int) =
       # Avoids alloc/dealloc flip-flops when callers shrink and then grow.
       # `makeUnique` promotes a static literal into a heap copy if we are
       # about to mutate, so `s.more.fullLen = newLen` is safe afterwards. On
-      # refusal `s` is already the (shorter) OOM marker, with no `more`.
+      # refusal `s` is already the empty string, with no `more`.
       if makeUnique(s):
         {.cast(noSideEffect).}: s.more.fullLen = newLen
         copyMem(inlinePtrV(s), addr s.more.data[0], min(newLen, AlwaysAvail))
@@ -711,7 +717,7 @@ func `[]`*(s: string; i: int): char {.requires: (i < len(s) and i >= 0), alwaysI
 
 func `[]=`*(s: var string; i: int; c: char) {.requires: (i < len(s) and i >= 0),
     ensures: len(s) == old(len(s)), inline.} =
-  # A refused copy leaves the 7-char OOM marker, which `i` may lie past.
+  # A refused copy leaves the empty string, which has no slot `i`.
   if makeUnique(s):
     if ssLen(s) > PayloadSize:
       {.cast(noSideEffect).}: s.more.data[i] = c
@@ -1091,7 +1097,7 @@ func add*(s: var string; chars: openArray[char]) {.inline.} =
   if chars.len > 0:
     let start = s.len
     let p = beginStore(s, start + chars.len, start)
-    # nil: out of memory, and `s` is the OOM marker
+    # nil: out of memory, and `s` is the empty string
     if p != nil:
       copyMem(p, addr chars[0], chars.len)
       endStore(s, start)
@@ -1158,10 +1164,9 @@ when defined(wasm32) and defined(standalone):
     ## JS bridge entry point: makes the uninitialized slot `s` (never read) a
     ## string of `newLen` bytes and returns where to write them; call
     ## `nimStrEndStore` afterwards. `nil` if the allocation failed, and `s` is
-    ## then the OOM marker.
+    ## then the empty string.
     `=wasMoved`(s)
     result = beginStore(s, newLen)
-    if isOom(s): result = nil
 
   func nimStrEndStore(s: var string)
       {.exportc: "nimStrEndStore", noSideEffect, raises: [], tags: [].} =

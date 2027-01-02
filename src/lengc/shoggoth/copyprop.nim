@@ -195,34 +195,46 @@ proc isStableAddrExpr(c: Cursor; deps: var seq[SymId]): bool =
   var op = child0(c)
   result = spine(op, deps, false)
 
-proc isPureValueExpr(c: Cursor): bool =
+proc pureValueDeps(c: Cursor; deps: var seq[SymId]): bool =
   ## True for an expression whose evaluation has no effect and cannot fault:
   ## symbols, literals, field reads of named slots, conversions and non-trapping
   ## arithmetic. False for a call, a `deref`/index (may fault), `div`/`mod` (may
   ## trap), a constructor, an `ovf` — anything whose evaluation is itself an
-  ## observable event.
+  ## observable event. The symbols it reads are collected into `deps` (a
+  ## `(dot …)` contributes only its base, a typed op skips its result type, a
+  ## `(suf v "ty")` only its value).
   ##
   ## What it buys: a store of such an expression to a local that nothing reads
   ## can simply be deleted, and so can the local. That is ordinary dead-code
   ## elimination, and it is what the specialized copies of an unswitched loop
   ## need — the temp that fed the hoisted test is still computed once per
   ## iteration and read nowhere, which is most of the cost the unswitch set out
-  ## to remove (`unswitch.nim`).
-  proc walk(n: var Cursor): bool =
+  ## to remove (`unswitch.nim`). And a single-read local bound to one can
+  ## splice it into its read (`exprOf` in `bindCopy`).
+  proc walk(n: var Cursor; deps: var seq[SymId]): bool =
     case n.kind
-    of Symbol, IntLit, UIntLit, FloatLit, CharLit, StrLit:
+    of Symbol:
+      deps.add symId(n)
+      skip n
+      result = true
+    of IntLit, UIntLit, FloatLit, CharLit, StrLit:
       skip n
       result = true
     of TagLit:
       case n.exprKind
-      of TrueC, FalseC, SufC, NilC:
+      of TrueC, FalseC, NilC:
         skip n
         result = true
+      of SufC:
+        result = true
+        n.into:
+          if n.hasMore: result = walk(n, deps)
+          while n.hasMore: skip n
       of NotC, AndC, OrC, EqC, NeqC, LeC, LtC:
         result = true
         n.into:
           while n.hasMore:
-            if not walk(n): result = false
+            if not walk(n, deps): result = false
       of AddC, SubC, MulC, NegC, ShlC, ShrC, BitandC, BitorC, BitxorC, BitnotC,
          ConvC, CastC:
         # all of these carry their result type as the first child
@@ -230,14 +242,14 @@ proc isPureValueExpr(c: Cursor): bool =
         n.into:
           if n.hasMore: skip n
           while n.hasMore:
-            if not walk(n): result = false
+            if not walk(n, deps): result = false
       of DotC:
         # `(dot BASE field depth)` — a field read of a named slot; the base
         # spine must be pure too, the selector and depth are metadata
         result = true
         n.into:
           if n.hasMore:
-            if not walk(n): result = false
+            if not walk(n, deps): result = false
           while n.hasMore: skip n
       else:
         skip n
@@ -246,7 +258,12 @@ proc isPureValueExpr(c: Cursor): bool =
       inc n
       result = false
   var n = c
-  result = walk(n)
+  result = walk(n, deps)
+
+proc isPureValueExpr(c: Cursor): bool =
+  ## The purity half of `pureValueDeps`, for callers that collect no deps.
+  var deps: seq[SymId] = @[]
+  pureValueDeps(c, deps)
 
 # ---- context --------------------------------------------------------------
 
@@ -443,43 +460,6 @@ proc isAffineValue(c: Cursor; deps: var seq[SymId]): bool =
   var n = c
   result = walk(n, deps)
 
-proc pureExprDeps(c: Cursor; deps: var seq[SymId]) =
-  ## The symbols a pure value expression reads — the walk of
-  ## `isPureValueExpr` (which the caller has already accepted), collecting
-  ## reads: a `(dot …)` contributes only its base, a typed op skips its
-  ## result type, a `(suf v "ty")` only its value.
-  proc walk(n: var Cursor; deps: var seq[SymId]) =
-    case n.kind
-    of Symbol:
-      deps.add symId(n)
-      skip n
-    of TagLit:
-      case n.exprKind
-      of TrueC, FalseC, NilC:
-        skip n
-      of SufC:
-        n.into:
-          if n.hasMore: walk(n, deps)
-          while n.hasMore: skip n
-      of NotC, AndC, OrC, EqC, NeqC, LeC, LtC:
-        n.into:
-          while n.hasMore: walk(n, deps)
-      of AddC, SubC, MulC, NegC, ShlC, ShrC, BitandC, BitorC, BitxorC, BitnotC,
-         ConvC, CastC:
-        n.into:
-          if n.hasMore: skip n          # result type
-          while n.hasMore: walk(n, deps)
-      of DotC:
-        n.into:
-          if n.hasMore: walk(n, deps)   # base; field selector + depth are metadata
-          while n.hasMore: skip n
-      else:
-        skip n
-    else:
-      inc n
-  var n = c
-  walk(n, deps)
-
 proc bindCopy(c: var Context; dest: SymId; src: Cursor) =
   ## Record that `dest` now holds `src`'s value. A leaf literal is snapshotted
   ## (survives a later write to a symbol that happened to hold the same bits);
@@ -537,21 +517,20 @@ proc bindCopy(c: var Context; dest: SymId; src: Cursor) =
     # duplicate the computation), every read symbol eligible (a write the
     # pass cannot see would stale the snapshot), never the dest itself.
     if c.addrOf[dest] == 0 and
-       c.useCount.getOrDefault(dest) - c.asgnTargets.getOrDefault(dest) == 1 and
-       isPureValueExpr(src):
+       c.useCount.getOrDefault(dest) - c.asgnTargets.getOrDefault(dest) == 1:
       deps.setLen 0
-      pureExprDeps(src, deps)
-      var ok = deps.len > 0
-      for d in deps:
-        if d == dest or not c.isEligible(d):
-          ok = false
-          break
-      if ok:
-        let pos = cursorToPosition(c.orig[], src)
-        c.exprOf[dest] = pos + 1
-        c.exprDeps[pos] = deps
-        c.exprDepth[pos] = c.loopDepth
-        for d in deps: c.pinned.incl d
+      if pureValueDeps(src, deps):
+        var ok = deps.len > 0
+        for d in deps:
+          if d == dest or not c.isEligible(d):
+            ok = false
+            break
+        if ok:
+          let pos = cursorToPosition(c.orig[], src)
+          c.exprOf[dest] = pos + 1
+          c.exprDeps[pos] = deps
+          c.exprDepth[pos] = c.loopDepth
+          for d in deps: c.pinned.incl d
 
 # ---- overwritten field stores ---------------------------------------------
 

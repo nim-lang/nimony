@@ -175,6 +175,24 @@ check "div by zero yields all-ones, does not trap", 0xFFFFFFFF'u32:
   (proc (b: var Buffer) =
     b.data.emitLi(T0, 42); b.data.emitLi(T1, 0); b.data.emitDiv(A0, T0, T1))
 
+# ── Zbb bit operations ──────────────────────────────────────────────────────
+
+check "clz", 3:
+  (proc (b: var Buffer) =
+    b.data.emitLi(T0, 0x12345678'u32); b.data.emitClz(A0, T0))
+check "ctz", 3:
+  (proc (b: var Buffer) =
+    b.data.emitLi(T0, 0x12345678'u32); b.data.emitCtz(A0, T0))
+check "ctz of the top bit", 31:
+  (proc (b: var Buffer) =
+    b.data.emitLi(T0, 0x80000000'u32); b.data.emitCtz(A0, T0))
+check "cpop", 13:
+  (proc (b: var Buffer) =
+    b.data.emitLi(T0, 0x12345678'u32); b.data.emitCpop(A0, T0))
+check "rev.b reverses all four bytes", 0x78563412'u32:
+  (proc (b: var Buffer) =
+    b.data.emitLi(T0, 0x12345678'u32); b.data.emitRevB(A0, T0))
+
 # ── loads and stores ────────────────────────────────────────────────────────
 # Every one works on the stack, so the image needs no writable data section.
 

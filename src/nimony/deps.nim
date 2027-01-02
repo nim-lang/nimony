@@ -19,7 +19,7 @@ when defined(nimony):
   {.feature: "untyped".}
 import std/[os, tables, sets, syncio, hashes, assertions, strutils, times, formatfloat, dirs, paths, algorithm]
 import semos, nifconfig, nimony_model, semdata, langmodes, preparse
-from reporters import shortenDir
+from reporters import shortenDir, infoToStr, Reporter, warn, error, useColors
 import ".." / gear2 / modnames
 import ".." / lib / [tooldirs, nifindexes, nifchecksums, symparser, docpaths, argsfinder, vfs, lengiface]
 import platform
@@ -879,6 +879,42 @@ proc readDependencies(depsFile: string; files: var seq[string]) =
   var role = RoleIrrelevant
   var key = ""
   readDependencies depsFile, files, role, key
+
+proc reportWarnings(config: NifConfig; depsFile: string; r: var Reporter) =
+  var buf = loadDepsFile(depsFile)
+  var n = beginRead(buf)
+  if n.isTagLit and globalTags.tags[n.cursorTagId] == "stmts":
+    n.into:
+      while n.hasMore:
+        if n.cursorTagId == TagId(WarningIdx):
+          let pos = infoToStr(n.info)
+          n.into:
+            let kind = parseWarningKind(pool.strings[n.strId])
+            inc n
+            let msg = pool.strings[n.strId] & " [" & $kind & "]"
+            inc n
+            if kind in config.warningsOff: discard
+            elif kind in config.warningsAsErrors: r.error pos, msg
+            else: r.warn pos, msg
+        else:
+          skip n
+
+proc reportWarnings(c: DepContext) =
+  ## Prints the warnings nimsem recorded for the program's modules, whether
+  ## this build checked them or reuses what an earlier one left. Imports come
+  ## before their importers. The nested build of a compile-time evaluation
+  ## prints none: its modules are the program's, whose own build does.
+  if c.config.evaluating.len > 0: return
+  var r = Reporter(verbosity: 2, noColors: not useColors())
+  for i in countdown(c.nodes.len-1, 0):
+    let v = c.nodes[i]
+    if v.plugin.len > 0: continue
+    for k in 0 ..< v.files.len:
+      # the other files are included ones, which have no output of their own
+      if k == 0 or k in v.cyclicFiles:
+        let f = c.config.deps2File(v.files[k])
+        if semos.fileExists(f): reportWarnings c.config, f, r
+  if r.errors > 0: quit 1
 
 proc writeDepFile(c: DepContext; depFile: string) =
   ## `--depfile`: the source files of the program, includes among them.
@@ -2855,6 +2891,7 @@ proc buildGraph*(config: sink NifConfig; project: string;
     exec stdCommand & progArg(flags, 0, frontHi, closes = false) &
       quoteShell(generateFrontendBuildFile(c, commandLineArgs, cmd, std = true))
   exec nifmakeCommand & progArg(flags, 0, frontHi) & quoteShell(buildFilename)
+  reportWarnings c
 
   if cmd == DoDoc:
     c = initDepContext(config, project, true, forceRebuild, moduleFlags, cmd)

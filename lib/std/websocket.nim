@@ -499,7 +499,7 @@ proc closePayload(code: int; reason: string): string =
   if code != 0:
     # one allocation of the final size, filled in place
     let p = beginStore(result, 2 + reason.len)
-    if p != nil:                         # else out of memory: the OOM marker
+    if p != nil:                         # else out of memory: empty
       p[0] = char((code shr 8) and 0xFF)
       p[1] = char(code and 0xFF)
       if reason.len > 0: copyMem(addr p[2], readRawData(reason), reason.len)
