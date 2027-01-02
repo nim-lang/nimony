@@ -274,7 +274,7 @@ proc generateCortexM*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   # anything to run on.
   g.oneThread = not board.given or board.slotCount <= 1
   g.ab.arch = "m"                  # no BodyLib entries apply to this target yet
-  g.prog = collect(buf, inputPath, tags, darwin = false, facts = facts)
+  g.prog = collect(buf, inputPath, tags, darwin = false, facts = facts, embedded = true)
   g.prog.strictLeng = strict
   cortexm.rejectUnsupported(g)
   g.adoptProgram()
@@ -368,7 +368,7 @@ proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   g.rvStackTop = if board.given: int64(board.sramStart) + int64(board.sramSize)
                  else: rv32.DefaultStackTop
   g.ab.arch = "rv32"               # no BodyLib entries apply to this target yet
-  g.prog = collect(buf, inputPath, tags, darwin = false, facts = facts)
+  g.prog = collect(buf, inputPath, tags, darwin = false, facts = facts, embedded = true)
   g.prog.strictLeng = strict
   # No `rv32.rejectUnsupported` twin of `cortexm.rejectUnsupported`: RV32IMAFD
   # has both float precisions, hardware divide and self-ordering atomics, so what

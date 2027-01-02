@@ -3920,6 +3920,21 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
   # the sound half and gates the void statement-call rewrite in `stmt.nim`, but
   # the `(ret (call …))` encoding reaches here without it.
   if doTail and g.tailCallLeaksFrame(argCurs): doTail = false
+  # A C mem* builtin on a freestanding target has no libc to call and no
+  # `(extproc …)` emission to call through (the risc driver declares externs
+  # only on the hosted drivers): lower it inline, as the classification this
+  # replaced (`memIntrin`) did on every target. Hosted targets keep the PLT
+  # call. Dispatch is by `extName`, the classification PR2 left standing.
+  if Freestanding in g.md.caps and not indirect:
+    let extN = (if tgt.extName.startsWith("_"): tgt.extName[1..^1]
+                else: tgt.extName)
+    if extN in ["memcpy", "memmove", "memset", "memcmp"]:
+      g.emitMemIntrin(argCurs, extN)    # (fused arg emission inside)
+      if not (dest.kind == InReg and not dest.isTemp):
+        dest = regLoc(g.md.intRetReg, ScalarSlot, isTemp = true)
+      elif dest.r != g.md.intRetReg:
+        g.movReg(dest.r, g.md.intRetReg)
+      return
   var heldArgs: seq[Location] = @[]
 
   proc settleCallResult(g: var CodeGen; dest: var Location) {.closure.} =
