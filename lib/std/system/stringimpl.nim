@@ -16,6 +16,9 @@ const
 
 const LongStringDataOffset = 3 * sizeof(int)  ## byte offset of LongString.data from start
 
+const OomBytes* {.deprecated: "a failed allocation leaves the empty string; ask `threadOutOfMem` instead".}: uint = 0'u
+  ## The `bytes` of the string a failed allocation leaves behind.
+
 template strOom(s: var string; failedLen: int) =
   ## Reports the refused allocation and leaves `s` the empty string. See `isOom`.
   {.cast(noSideEffect).}: oomHandler failedLen
@@ -90,7 +93,8 @@ func capacity*(s: string): int =
   elif sl == StaticSlen: s.more.fullLen
   else: PayloadSize
 
-func isOom*(s: string): bool {.inline.} =
+func isOom*(s: string): bool {.inline,
+    deprecated: "it cannot tell a failed allocation from an empty string; test `beginStore` for nil or ask `threadOutOfMem`".} =
   ## True if `s` may be the result of a string operation whose allocation failed.
   ##
   ## Such an operation leaves the empty string behind, which by itself cannot be
