@@ -53,7 +53,8 @@ proc parseParams*(n: var Cursor; scope: sink Scope; ctx: var GenContext): seq[Pa
 proc parseResult*(n: var Cursor; scope: sink Scope; ctx: var GenContext): seq[Param]
 proc parseExtprocSig*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
 proc parseSignature*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
-proc resolveTypeDecl(ctx: var GenContext; sym: Symbol; body: Cursor; scope: sink Scope)
+proc readDeclaredType*(ctx: var GenContext; sym: Symbol)
+proc readBehindLater(ctx: var GenContext; scope: sink Scope; t: Type; at: Cursor)
 proc parseUnionBody*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
 proc resolveForeignSym(ctx: var GenContext; modname, fullName: string;
                         scope: sink Scope; n: Cursor): Symbol
@@ -274,23 +275,42 @@ proc allocTlsSlotX64*(ctx: var GenContext; sym: Symbol; decl: Cursor) =
     ctx.tlsInits.add (off: int64(sym.offset), val: getInt(lc.val),
                       size: asmSizeOf(sym.typ))
 
-proc resolveTypeDecl(ctx: var GenContext; sym: Symbol; body: Cursor; scope: sink Scope) =
-  ## Read the body of `sym`'s `(type …)`. `sym` is already in scope with an
-  ## empty type, so a self/mutually-recursive reference inside the body (e.g. a
-  ## proctype field whose result names this very type) finds it instead of
-  ## recursing back into here. The type is filled in place, so a reference
-  ## captured meanwhile observes the result.
-  sym.typeState = tsReading
-  var c = body
-  var parsed: Type
-  if c.kind == TagLit and c.tag == ObjectTagId:
-    parsed = parseObjectBody(c, scope, ctx)
-  elif c.kind == TagLit and c.tag == UnionTagId:
-    parsed = parseUnionBody(c, scope, ctx)
+proc readBehind(ctx: var GenContext; scope: sink Scope; t: Type; at: Cursor) =
+  ## Fill in the pointee or the signature of `t`, which is spelled out at `at`.
+  var c = at
+  if t.kind == ProcT:
+    t[] = parseSignature(c, scope, ctx)[]
   else:
-    parsed = parseType(c, scope, ctx)
-  sym.typ[] = parsed[]
+    t.base = parseType(c, scope, ctx)
+
+proc readBehindLater(ctx: var GenContext; scope: sink Scope; t: Type; at: Cursor) =
+  ## A pointer is 8 bytes whatever is behind it, so a type declaration does not
+  ## wait for that: it may name the very type that is being read.
+  if ctx.typesBeingRead > 0: ctx.behind.add (t, at)
+  else: readBehind(ctx, scope, t, at)
+
+proc resolveTypeDecl(ctx: var GenContext; sym: Symbol; body: Cursor) =
+  ## Read the body of `sym`'s `(type …)`, then what its pointers and proc types
+  ## left for later.
+  sym.typeState = tsReading
+  inc ctx.typesBeingRead
+  var c = body
+  sym.typ = parseType(c, ctx.rootScope, ctx)
   sym.typeState = tsRead
+  if ctx.typesBeingRead == 1:
+    while ctx.behind.len > 0:
+      let (t, at) = ctx.behind.pop()
+      readBehind(ctx, ctx.rootScope, t, at)
+  dec ctx.typesBeingRead
+
+proc readDeclaredType*(ctx: var GenContext; sym: Symbol) =
+  ## Read `sym` now if it is only declared so far. Only a type of the main module
+  ## can be: a foreign one is read as soon as its name is followed.
+  if sym.typeState == tsDeclared:
+    var c = cursorAt(ctx.modules.getOrQuit(MainModuleName).buf, sym.declStart)
+    inc c                                 # enter: type tag → name
+    inc c
+    resolveTypeDecl(ctx, sym, c)
 
 proc resolveForeignSym(ctx: var GenContext; modname, fullName: string; scope: sink Scope; n: Cursor): Symbol =
   ## Resolve ONE foreign declaration by following its qualified name through the
@@ -316,7 +336,7 @@ proc resolveForeignSym(ctx: var GenContext; modname, fullName: string; scope: si
     result = Symbol(name: ctx.symIdOf(fullName), kind: skType, typ: Type(kind: ErrorT),
                     isForeign: true, moduleName: modname)
     ctx.rootScope.define(result)
-    resolveTypeDecl(ctx, result, c, scope)
+    resolveTypeDecl(ctx, result, c)
   of ProcD:
     inc c
     if c.kind != SymbolDef: return nil
@@ -464,22 +484,22 @@ proc parsePtrType(kind: TypeKind; n: var Cursor; scope: sink Scope; ctx: var Gen
   ## `resolvedBase`). An already-defined symbol also resolves `base` eagerly; a
   ## genuine forward reference (pointee declared later in the still-loading
   ## module, e.g. `(ptr Rtti)`) leaves `base` nil until forced. A structural
-  ## pointee (`(ptr (i 32))`) has no name and is resolved eagerly.
+  ## pointee (`(ptr (i 32))`) has no name and is read by `readBehindLater`.
   var base: Type = nil
   var baseName = ""
   if n.kind == Symbol:
     baseName = getSym(n)
     let sym = scope.lookup(getSymId(n))
     inc n
-    if sym != nil and sym.kind == skType:
+    if sym != nil and sym.kind == skType and sym.typeState == tsRead:
+      # Only a finished one: the others do not have their type yet.
       base = sym.typ          # resolved eagerly, but keep baseName (nominal id)
-  else:
-    base = parseType(n, scope, ctx)
   # Construct with a literal discriminator (Nim can't prove a runtime one safe).
   if kind == AptrT:
     result = Type(kind: AptrT, base: base, baseName: baseName)
   else:
     result = Type(kind: PtrT, base: base, baseName: baseName)
+  if baseName.len == 0: readBehindLater(ctx, scope, result, n)
 
 proc resolvedBase*(t: Type; ctx: var GenContext; n: Cursor): Type =
   ## Return a pointer/aptr's pointee, resolving & memoizing a lazily-recorded
@@ -501,6 +521,7 @@ proc parseType*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
     template name: string = getSym(nameCur)  # for the diagnostics
     if sym == nil or sym.kind != skType:
       error("Unknown type: " & name, n)
+    readDeclaredType(ctx, sym)
     result = sym.typ
     inc n
   elif n.kind == TagLit:
@@ -566,7 +587,8 @@ proc parseType*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
       # (8 bytes; see `asmSizeOf`). arkham emits the full ABI signature (not an
       # opaque pointer) so an indirect `(prepare <fnptr> … (call))` resolves its
       # args/result against this, exactly like a direct call to a proc.
-      result = parseSignature(n, scope, ctx)
+      result = Type(kind: ProcT, params: @[], results: @[], clobbers: {})
+      readBehindLater(ctx, scope, result, n)
     else:
       error("Unknown type tag: " & $t, n)
     # Jump to the precomputed node end: this consumes any Leng type qualifiers we

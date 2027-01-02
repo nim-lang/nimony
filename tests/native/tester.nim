@@ -1366,6 +1366,8 @@ elif defined(windows):
   exec "nim c -r src/nifasm/nifasm tests/native/hello_win64.nif"
   execRun("tests" / "native" / "hello_win64.exe")
 
+# What is behind a pointer or in a signature may name the type that holds it.
+exec "nim c -r src/nifasm/nifasm tests/native/type_behind_pointer.nif"
 exec "nim c -r src/nifasm/nifasm tests/native/hello.nif"
 exec "nim c -r src/nifasm/nifasm tests/native/thread_local_tls.nif"
 exec "nim c -r src/nifasm/nifasm tests/native/thread_local_switch.nif"

@@ -1,0 +1,24 @@
+(.nif27)
+(stmts
+ (arch x64)
+ (type :A.0
+  (object
+   (fld :cb.0
+    (proctype
+     (params
+      (param :p.0 (s) B.0))
+     (result)
+     (clobber)))
+   (fld :p.0
+    (ptr
+     (object
+      (fld :a.0 A.0))))))
+ (type :B.0
+  (object
+   (fld :a.0 A.0)))
+ (proc :main.0
+  (params)
+  (result)
+  (clobber)
+  (stmts
+   (ret))))

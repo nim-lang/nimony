@@ -74,6 +74,18 @@ proc handleArch*(n: var Cursor; ctx: var GenContext) =
 proc pass1*(n: var Cursor; scope: Scope; ctx: var GenContext; moduleName: string; buf: var TokenBuf) =
   var n = n
   if n.kind == TagLit and n.tag == StmtsTagId:
+    # Every type name first, so that a declaration may name a type that comes
+    # later in the module.
+    var types = n
+    loopInto types:
+      if types.kind == TagLit and tagToNifasmDecl(types.tag) == TypeD:
+        let declStart = cursorToPosition(buf, types)
+        var d = types
+        inc d
+        if d.kind != SymbolDef: error("Expected type name", d)
+        scope.define(Symbol(name: ctx.symIdOf(symName(d)), kind: skType, typ: Type(kind: ErrorT),
+                            moduleName: moduleName, declStart: declStart))
+      skip types
     loopInto n:
       if n.kind == TagLit:
         let start = n
@@ -82,21 +94,9 @@ proc pass1*(n: var Cursor; scope: Scope; ctx: var GenContext; moduleName: string
         case declTag
         of TypeD:
           inc n
-          if n.kind != SymbolDef: error("Expected type name", n)
-          let name = symName(n)  # Full qualified name
-          inc n
-          if n.kind == TagLit and n.tag == ObjectTagId:
-            let typ = parseObjectBody(n, scope, ctx)
-            scope.define(Symbol(name: ctx.symIdOf(name), kind: skType, typ: typ,
-                                moduleName: moduleName, declStart: declStart))
-          elif n.kind == TagLit and n.tag == UnionTagId:
-            let typ = parseUnionBody(n, scope, ctx)
-            scope.define(Symbol(name: ctx.symIdOf(name), kind: skType, typ: typ,
-                                moduleName: moduleName, declStart: declStart))
-          else:
-            let typ = parseType(n, scope, ctx)
-            scope.define(Symbol(name: ctx.symIdOf(name), kind: skType, typ: typ,
-                                moduleName: moduleName, declStart: declStart))
+          readDeclaredType(ctx, scope.lookup(getSymId(n)))
+          n = start
+          skip n
         of ProcD:
           # (proc :Name (params ...) (result ...) (clobber ...) (body ...))
           pass1Proc(n, scope, ctx, moduleName, declStart)
