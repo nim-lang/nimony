@@ -194,7 +194,7 @@ console.log(U8[$6]);
 #   two-byte UTF-8 chars (6 bytes); two live results of one expression do not
 #   share a slot (10 * 100 + 13); every begin has its end (6 and 6).
 # * toomstr: the runtime's `nimStrBeginStore` returns nil when the allocation
-#   failed and leaves the string as its OOM marker (here `len` -1). The bridge
+#   failed (here it also sets `len` to -1). The bridge
 #   must then write no bytes (word 0 stays as it was) and not call `end`.
 # * tcbargs: a callback taking a `string` and a `cstring`, fired three times.
 #   It reads both right (1 + 2 each call, 9). The wrapper builds both as Nim

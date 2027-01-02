@@ -225,15 +225,18 @@ Both are values with a representation for "this did not work", which is what
 condition 1 asks for, and both are hardened so that a failed allocation leaves a
 usable object behind.
 
-**A string becomes the OOM cookie.** `strOom` installs `"\nD^OOM\0"` packed
-inline -- an ordinary 7-byte short string (`"\nD\0"`, 3 bytes, on a 32-bit
-target) -- and `isOom` detects it. Every
+**A string becomes the empty string.** `strOom` reports the failure to the
+handler and installs `""`. Every
 allocation site in `stringimpl.nim` is guarded, and the site that grows an
-existing heap string releases the old block through `arcDec` before installing
-the cookie: dropping the pointer would leak a block at the one moment memory is
-known to be scarce. The cookie is a normal value, so appending to it simply
-grows a new string out of it; code that wants to *notice* the failure has to
-ask `isOom` (or `threadOutOfMem()`) at the point of the operation. Whatever
+existing heap string releases the old block through `arcDec` before emptying
+the string: dropping the pointer would leak a block at the one moment memory is
+known to be scarce. The empty string is a normal value, so appending to it
+simply grows a new string out of it, and a failure that goes unnoticed puts no
+bytes into the output that the program never wrote. The price is that the value
+alone does not tell a failure from a legitimately empty string: `isOom` is an
+empty string *and* `threadOutOfMem()`, so after the thread's first failure it
+is true for every inline empty string. Code that wants to *notice* the failure
+has to ask at the point of the operation. Whatever
 writes after asking for storage must test for the refusal first: `beginStore`
 returns `nil` (its callers, `addInt` among them, skip the write or raise
 `OutOfMemError`), and `[]=` and `shrink` write nothing once the private copy

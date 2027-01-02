@@ -42,7 +42,7 @@ are copy-on-write internally.
   unique before returning a mutable pointer).
 
   When the storage cannot be allocated, `beginStore` returns `nil` and
-  `s` becomes the OOM marker (see `isOom`). Test the pointer before
+  `s` becomes the empty string (see `isOom`). Test the pointer before
   writing through it.
 
   ```nim
