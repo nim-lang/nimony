@@ -278,7 +278,7 @@ function cstrToJs(p) {
   # `begin`/`end` are the program's own `nimStrBeginStore`/`nimStrEndStore`:
   # `begin(dst, n)` makes the uninitialized slot `dst` a string of `n` bytes
   # and returns the address of the first one (0 when the allocation failed,
-  # which leaves `dst` the runtime's OOM string), `end(dst)` finishes the
+  # which leaves `dst` the empty string), `end(dst)` finishes the
   # write. `begin` may grow linear memory, so the bytes go through `U8` read
   # AFTER it. The caller owns the result.
   result.add """
@@ -286,7 +286,7 @@ function jsToNimStr(dst, begin, end, v) {
   // A Nim string has no nil: null and undefined are the empty string.
   const enc = jsCstrEnc(v) || new Uint8Array(0);
   const p = begin(dst, enc.length);
-  if (p === 0) return dst;  // out of memory: `dst` is the sticky OOM string, nothing to fill
+  if (p === 0) return dst;  // out of memory: `dst` is the empty string, nothing to fill
   U8.set(enc, p);
   end(dst);
   return dst;
