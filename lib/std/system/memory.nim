@@ -82,7 +82,9 @@ func copyMemIns*[T](dest: var T; src: var T; size: int) =
 func cmpMemIns*[T](a, b: T): int32 =
   ## Compares the bytes of `a` and `b` in memory order; the sign of the result
   ## is that of `memcmp`'s (its magnitude is unspecified).
-  cmpMemIns(a, b, sizeof(T))
+  var va = a
+  var vb = b
+  cmpMemIns(va, vb, sizeof(T))
 func cmpMemIns*[T](a: var T; b: var T; size: int): int32 =
   ## Compares `size` bytes starting at `a` and `b` (both locations, as in
   ## `copyMemIns`).

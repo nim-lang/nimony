@@ -42,14 +42,17 @@ func copyInt(a: int): int {.noinline.} =
 
 func copyFloat(a: float): float {.noinline.} =
   var b = 1.0
-  copyMemIns(b, a, sizeof(float))
+  var av = a
+  copyMemIns(b, av, sizeof(float))
   result = b * 2.0
 
 func cmp64(a, b: int): int {.noinline.} =
   result = sgn(cmpMemIns(a, b))
 
 func cmp32(a, b: uint32): int {.noinline.} =
-  result = sgn(cmpMemIns(a, b, 4))
+  var va = a
+  var vb = b
+  result = sgn(cmpMemIns(va, vb, 4))
 
 func cmp16(a, b: int16): int {.noinline.} =
   result = sgn(cmpMemIns(a, b))
@@ -62,8 +65,14 @@ func cmpFloat(a, b: float): int {.noinline.} =
 
 func cmpNone(a, b: int; c, d: uint8; e, f: float): int {.noinline.} =
   # No byte is compared, so all of them are equal.
-  result = sgn(cmpMemIns(a, b, 0)) + 10 * sgn(cmpMemIns(c, d, 0)) +
-           100 * sgn(cmpMemIns(e, f, 0))
+  var va = a
+  var vb = b
+  var vc = c
+  var vd = d
+  var ve = e
+  var vf = f
+  result = sgn(cmpMemIns(va, vb, 0)) + 10 * sgn(cmpMemIns(vc, vd, 0)) +
+           100 * sgn(cmpMemIns(ve, vf, 0))
 
 func inLoop(n: int): int {.noinline.} =
   result = 0
@@ -153,6 +162,6 @@ echo y
 var s = @[1'i32, 2, 3, 4]
 zeroMemIns(s[1], 2 * sizeof(int32))
 echo s[0], " ", s[1], " ", s[2], " ", s[3]
-let a5 = [5'i32, 6]
+var a5 = [5'i32, 6]
 copyMemIns(s[1], a5[0], 2 * sizeof(int32))
 echo s[0], " ", s[1], " ", s[2], " ", s[3]
