@@ -5642,6 +5642,7 @@ of it is a warning. The optional string says what to use instead:
 It applies to routines, types, constants, variables and object fields. These
 uses are not reported:
 
+- uses of a routine's parameters and locals,
 - uses in code that is itself `.deprecated`,
 - `import` and `export` of the symbol,
 - uses in the body of another module's template or generic; compiling that

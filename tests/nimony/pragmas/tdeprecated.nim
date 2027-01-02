@@ -59,3 +59,11 @@ p()
 {.warning[Deprecated]: off.} # for the rest of the file
 {.warning[UnusedImport]: off.} # Nim's: ignored
 discard old()
+
+# `cursor` is a pragma and a declaration's tag
+type Node = ref object
+  next: nil Node
+proc withCursor(n: Node) =
+  var it {.cursor.} = n
+  discard it
+withCursor(Node(next: nil))

@@ -105,8 +105,14 @@ proc pragmasOf(decl: Cursor): Cursor =
     result = default(Cursor)
 
 proc isDeprecated(decl: Cursor): bool =
-  let pragmas = pragmasOf(decl)
-  result = not cursorIsNil(pragmas) and hasPragma(pragmas, DeprecatedP)
+  ## False for what has a declaration's tag but is none: a pragma like
+  ## `(cursor)`, and the bare `(func)` sem publishes for a symbol it only knows
+  ## the kind of.
+  result = false
+  let name = decl.childCursor
+  if name.hasMore and name.isSymbolDef:
+    let pragmas = pragmasOf(decl)
+    result = not cursorIsNil(pragmas) and hasPragma(pragmas, DeprecatedP)
 
 proc deprecationOf(sym: SymId): string =
   result = ""
@@ -118,6 +124,9 @@ proc deprecationOf(sym: SymId): string =
     result.add pool.symBasename(sym) & " is deprecated"
 
 proc use(p: var DeprecationPass; c: SemContext; sym: SymId; info: NifLineInfo) =
+  # Only module level symbols: a local's name is unique within its routine only,
+  # so its declaration cannot be looked up here.
+  if pool.symIsLocal(sym): return
   if not p.messages.hasKey(sym):
     p.messages[sym] = deprecationOf(sym)
   let msg = p.messages.getOrDefault(sym)
