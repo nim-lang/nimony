@@ -817,3 +817,4 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(stgi)`               | X64Inst | x86-64 (AMD SVM): set the global interrupt flag again |
 | `(invlpga)`            | X64Inst | x86-64 (AMD SVM): invalidate the TLB entry for the guest-virtual address in RAX under the ASID in ECX. Ring 0 only |
 | `(ctz D S)`            | RvInst | Zbb count trailing zeros of S into D; gated on `--cpuExtension:zbb` |
+| `(mulh D S)`           | RvInst | signed multiply high, destructive: D = the top 32 bits of D * S |
