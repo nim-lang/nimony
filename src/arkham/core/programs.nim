@@ -1066,7 +1066,8 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
           result.instrTarget[pname] = InstrTarget(op: intrinsic, retType: retType,
                                                   argBits: firstIntParamBits(procStart))
         elif importcN in ["__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
-          result.callTarget[pname] = CallTarget(wasmMem: importcN, retType: retType, sigType: sigType)
+          result.callTarget[pname] = CallTarget(asmName: result.lengSym(extprocAsmName(importcN, thisModuleSuffix(result))),
+                                                wasmMem: importcN, retType: retType, sigType: sigType)
         elif result.rawSyscalls and importcN.len > 0 and
             lookupSyscall(importcN, result.freebsd).found:
           # A Linux syscall: lowered to a raw kernel trap (no libc, no PLT). Emitted
@@ -1272,7 +1273,8 @@ proc foreignCallTarget*(p: var Program; sym: SymId): CallTarget =
   # The asm symbol for a foreign syscall is the foreign module's
   # `<importc>.sys.<that module>` (its suffix is `s.module`).
   if importcN in ["__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
-    result = CallTarget(wasmMem: importcN, retType: retType, sigType: sigType)
+    result = CallTarget(asmName: p.lengSym(extprocAsmName(importcN, s.module)),
+                        wasmMem: importcN, retType: retType, sigType: sigType)
   elif p.rawSyscalls and importcN.len > 0 and lookupSyscall(importcN, p.freebsd).found:
     let (_, x64Nr, a64Nr) = lookupSyscall(importcN, p.freebsd)
     result = CallTarget(asmName: p.lengSym(syprocAsmName(importcN, s.module)), extern: false,
@@ -1307,6 +1309,20 @@ proc instrTargetOf*(p: var Program; sym: SymId): InstrTarget =
   ## module's embedded index and classified the SAME way that module's pass 0 did
   ## — the pragma travels with the declaration, so there is nothing to re-derive.
   if p.instrTarget.hasKey(sym): return p.instrTarget.getOrQuit(sym)
+  block:
+    # A self-module reference can arrive module-qualified while collect
+    # registered the decl under its local (module-less) id — the two pool
+    # ids differ only in the module field. Retry under the local form
+    # before treating the symbol as foreign/unknown.
+    let rec = p.pool.sym(sym)
+    if rec.module == p.thisModule and rec.module != StrId(0):
+      var localRec = rec
+      localRec.module = StrId(0)
+      let localId = p.pool.symbols.getOrIncl(localRec)
+      if p.instrTarget.hasKey(localId):
+        result = p.instrTarget.getOrQuit(localId)
+        p.instrTarget[sym] = result
+        return
   var found = false
   let declCur = lookupForeignDecl(p, sym, found)
   if not found:
