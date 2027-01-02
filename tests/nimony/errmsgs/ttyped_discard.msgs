@@ -1,0 +1,3 @@
+tests/nimony/errmsgs/ttyped_discard.nim(11, 7) Trace: instantiation from here
+tests/nimony/errmsgs/ttyped_discard.nim(11, 17) Error: expression of type `int64` must be discarded
+tests/nimony/errmsgs/ttyped_discard.nim(12, 5) Error: expression of type `int64` must be discarded

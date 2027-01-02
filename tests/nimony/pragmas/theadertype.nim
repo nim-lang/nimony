@@ -9,3 +9,19 @@ func roundTrip(x: int): int =
   result = portVal(p)
 
 echo roundTrip(8080)
+
+# In a `push header` section only the imported types come from the header: the
+# others, an enum and an object, are declared.
+{.push header: "<stdlib.h>".}
+type
+  DivT {.importc: "div_t".} = object
+    quot, rem: int32
+  Kind = enum
+    kindA, kindB
+  Node = ref object
+    d: DivT
+    kind: Kind
+{.pop.}
+
+let node = Node(d: DivT(quot: 1, rem: 3), kind: kindB)
+echo node.d.rem, " ", node.kind

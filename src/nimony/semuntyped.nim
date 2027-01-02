@@ -269,44 +269,9 @@ proc addDecl(c: var UntypedCtx; dest: var TokenBuf; name, pragmas: Cursor; k: Sy
     let ident = getIdent(name)
     c.inject(ident)
 
-proc addBareDecl(c: var UntypedCtx; dest: var TokenBuf, n: Cursor, k: SymKind, nameStart, declStart: int) =
-  if c.mode == UntypedTemplate:
-    var newNameBuf = createTokenBuf(4)
-    var name = n
-    let hasParam = getIdentReplaceParams(c, newNameBuf, name)
-    var newName = cursorAt(newNameBuf, 0)
-    if not hasParam:
-      let info = newName.info
-      if newName.kind == SymbolDef:
-        # already gensym'd, see `addDecl`
-        c.gensyms.incl newName.symId
-      elif newName.kind != Symbol and not (newName.isIdent and pool.strings[newName.strId] == "_"):
-        var ident = pool.strings[takeIdent(newName)]
-        let lit = pool.strings.getOrIncl(ident)
-        let sibling = siblingBranchSym(c, lit)
-        if sibling == SymId(0):
-          # See addDecl above: templates need cross-module-unique sym names.
-          makeTemplateSym(c.c[], ident, k)
-        let s = Sym(kind: k, name: (if sibling != SymId(0): sibling else: pool.symId(ident)),
-                    pos: dest.len)
-        let delayed = DelayedSym(status: OkNew, lit: lit, s: s, info: info)
-        if sibling == SymId(0) and c.c[].addSymForwardError(delayed):
-          c.redeclared.add delayed
-        recordWhenDecl(c, lit, s.name)
-        newNameBuf = createTokenBuf(1)
-        newNameBuf.addSymDef(s.name, info)
-        dest.replace(cursorAt(newNameBuf, 0), nameStart)
-        c.gensyms.incl s.name
-        publish c.c[], dest, delayed.s.name, declStart
-    else:
-      dest.replace(newName, nameStart)
-  else:
-    let ident = getIdent(n)
-    c.inject(ident)
-
 proc flushRedeclared(c: var UntypedCtx; dest: var TokenBuf) =
-  ## Report the clashes `addDecl`/`addBareDecl` recorded, as statements after
-  ## the declaration that caused them.
+  ## Report the clashes `addDecl` recorded, as statements after the declaration
+  ## that caused them.
   for d in c.redeclared:
     c.c[].buildErr dest, d.info, "attempt to redeclare: " & pool.strings[d.lit]
   c.redeclared.setLen 0
@@ -350,6 +315,21 @@ proc semTemplBodySons(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
 proc semTemplPragmas(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
   # XXX should call `semTemplBody` but ignore valid pragma identifiers
   takeTree dest, n
+
+proc semTemplPragmaLine(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
+  ## The pragmas of a `{.pragmas.}` statement or block. The parser writes
+  ## `{.cast(p).}` as `(cast . p)`; its Nimony form is `(cast (pragmas p))`,
+  ## where `p` is the name of a pragma, not of a declaration.
+  copyInto dest, n:
+    while n.hasMore:
+      if n.pragmaKind == CastP and sub(n).isDotToken:
+        copyInto dest, n:
+          inc n # the dot
+          dest.addParLe(PragmasS, n.info)
+          while n.hasMore: takeTree dest, n
+          dest.addParRi()
+      else:
+        semTemplBody c, dest, n
 
 proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymKind;
                    routine = NoSym)
@@ -664,10 +644,22 @@ proc semTemplBody*(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
         discard c.whenFrames.pop()
       of WhileS:
         copyInto dest, n:
+          openScope c # a declaration in the condition is local to the loop
           semTemplBody c, dest, n
           openScope c
           semTemplBody c, dest, n
           closeScope c
+          closeScope c
+      of DeferS:
+        openScope c
+        semTemplBodySons c, dest, n
+        closeScope c
+      of TryS:
+        copyInto dest, n:
+          while n.hasMore: # the body, then the `except` and `finally` arms
+            openScope c
+            semTemplBody c, dest, n
+            closeScope c
       of CaseS:
         dest.addParLe(n.cursorTagId, n.info)
         openScope c
@@ -717,16 +709,18 @@ proc semTemplBody*(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
           closeScope c
           closeScope c
       of BlockS:
-        let orig = n
         let declStart = dest.len
         copyInto dest, n:
           openScope c
           if n.isDotToken:
             takeTree dest, n
           else:
+            let label = n
             let nameStart = dest.len
             takeTree dest, n
-            addBareDecl(c, dest, orig, BlockY, nameStart, declStart)
+            var noPragmas = createTokenBuf(1) # a label cannot have pragmas
+            noPragmas.addDotToken()
+            addDecl(c, dest, label, beginRead(noPragmas), BlockY, nameStart, declStart)
           semTemplBody c, dest, n
           closeScope c
         flushRedeclared c, dest
@@ -753,6 +747,8 @@ proc semTemplBody*(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
                 else: MacroY
         semTemplRoutineDecl(c, dest, n, k)
         flushRedeclared c, dest
+      of PragmasS:
+        semTemplPragmaLine c, dest, n
       of AsgnS:
         # XXX generate `[]=`/`{}=` symchoices
         semTemplBodySons c, dest, n

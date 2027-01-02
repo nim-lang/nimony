@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/tfromimportnumber.nim(2, 1) Error: wrong `from import` statement
+tests/nimony/errmsgs/tfromimportnumber.nim(3, 1) Error: wrong `import except` statement

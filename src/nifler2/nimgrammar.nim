@@ -697,7 +697,7 @@ grammar:
   routineName "symbol exportMarker?."
   routineName "KEYW":
     enter: identExpected p
-  routine(kw: NiflerKind) """optInd routineName pattern?. genericParamList?.
+  routine(kw: NiflerKind) """optInd routineName (validInd pattern)?. (validInd genericParamList)?.
            (NO_IND paramList | params[ %at ]) (NO_IND ':' optInd typeDesc)?. (validInd pragma)?.
            (validInd '=' trailComment? stmt | . missingEquals) indAndComment""":
     routineLayout p, m, kw
@@ -731,7 +731,7 @@ grammar:
   # (`p.tok.indent < 0`), not "any non-indent".
 
   enumDecl """enum[ 'enum' optInd flexComment? .
-                  (efld[ validInd symbol . (pragma %at)?. . ('=' optInd %at expr)?. ]
+                  (efld[ validInd symbol . (validInd pragma %at)?. . ('=' optInd %at expr)?. ]
                    comma? flexComment?)+ enumListEnd ]"""
   # nifler: `(enum . (efld name . pragmas . value)...)` -- the base type, the
   # export marker and the type are always empty.
@@ -846,7 +846,7 @@ grammar:
   # *new-styled* concept without parents, and `Equatable = concept x` on its
   # own line is the old style.
 
-  typeDef """type[ identVisDot genericParamList?. pragma?.
+  typeDef """type[ identVisDot (validInd genericParamList)?. (validInd pragma)?.
                  (%at '=' optInd typeDefValue)?. indAndComment? ]"""
   # nifler: `(type name x typevars pragmas value)`.
   # GRAMMAR.TXT: writes `pragma` and the `'='` as required. Both are optional
