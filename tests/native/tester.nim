@@ -9,6 +9,7 @@ from "../../src/lib/platform" import nil
 # way to check a sequence whose whole point is that running it changes nothing.
 import "../../src/nifasm/arm64/encoder"
 import "../../src/nifasm/core/buffers"
+from "../../src/nifasm/image/elf" import Elf64_Ehdr, Elf64_Phdr, PF_W
 
 const
   runTimeoutMs = 30_000
@@ -491,12 +492,29 @@ proc arkhamBssZeroTailTests() =
     exec quoteShell(arkham) & " -a:" & arch & " -o:" & quoteShell(asmNif) & " " &
          quoteShell("tests" / "native" / "arkham" / "bss_zero_tail" / "bss_zero_tail.c.nif")
     exec quoteShell(nifasm) & " -o:" & quoteShell(exe) & " " & quoteShell(asmNif)
-    let size = getFileSize(exe)
-    if size > 64 * 1024:
-      quit "FAILURE arkham bss zero tail (" & arch & "): the image is " & $size &
-           " bytes; the zero arena went to disk"
-    when defined(linux) and defined(amd64):
-      if arch == "x64":
+    # Check the segments even on a 4 KiB host. On a 16 or 64 KiB Linux/arm64
+    # kernel a 4 KiB boundary can put writable data on the entry point's page.
+    let page = if arch == "linux_arm64": 65536'u64 else: 4096'u64
+    let image = newFileStream(exe, fmRead)
+    var header: Elf64_Ehdr
+    image.read(header)
+    image.setPosition(int(header.e_phoff))
+    var sawData = false
+    for i in 0 ..< int(header.e_phnum):
+      var ph: Elf64_Phdr
+      image.read(ph)
+      if ph.p_align != page or ph.p_offset mod page != 0 or ph.p_vaddr mod page != 0:
+        quit "FAILURE arkham ELF (" & arch & "): misaligned segment " & $i
+      if (ph.p_flags and PF_W) != 0:
+        # Only the initialized global goes to disk. Segment padding can itself
+        # exceed 64 KiB, so measure the data directly.
+        if ph.p_filesz != 8 or ph.p_memsz < 1024 * 1024 + 8:
+          quit "FAILURE arkham bss zero tail (" & arch & "): unexpected data sizes"
+        sawData = true
+    image.close()
+    if not sawData: quit "FAILURE arkham ELF (" & arch & "): missing data segment"
+    when defined(linux) and (defined(amd64) or defined(arm64)):
+      if arch == (when defined(arm64): "linux_arm64" else: "x64"):
         let (po, pc) = runProgram(exe)
         if pc != 43:
           quit "FAILURE arkham bss zero tail: exit code 43 expected, got " & $pc & "\n" & po
@@ -3199,7 +3217,7 @@ when defined(linux):
 when defined(linux) or defined(windows):
   arkhamWinCrtTests()
 
-# Runs the image only on x86-64 Linux; elsewhere it checks it.
+# Run the matching image on Linux and inspect both ELF targets everywhere.
 arkhamBssZeroTailTests()
 arkhamFreestandingTests()
 
