@@ -1366,6 +1366,8 @@ elif defined(windows):
   exec "nim c -r src/nifasm/nifasm tests/native/hello_win64.nif"
   execRun("tests" / "native" / "hello_win64.exe")
 
+# What is behind a pointer or in a signature may name the type that holds it.
+exec "nim c -r src/nifasm/nifasm tests/native/type_behind_pointer.nif"
 exec "nim c -r src/nifasm/nifasm tests/native/hello.nif"
 exec "nim c -r src/nifasm/nifasm tests/native/thread_local_tls.nif"
 exec "nim c -r src/nifasm/nifasm tests/native/thread_local_switch.nif"
@@ -1513,6 +1515,9 @@ execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_prefetch_reg.nif"
 execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_clflush_reg.nif", "clflush operand must be a memory operand")
 # x86-64 ALU instructions have no 64-bit immediate form.
 execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_alu_imm64.nif", "Immediate too large (must fit in 32 bits)")
+# A type that stores itself by value has no size.
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/type_contains_itself.nif", "type contains itself by value")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/type_alias_cycle.nif", "type contains itself by value")
 # AArch64 register-binding checks (mirror the x64 binding guards above): a second
 # `(var)` on a still-bound x-register EVICTS the first — so its name is gone — and a
 # raw `(xN)` use of a bound register is rejected.

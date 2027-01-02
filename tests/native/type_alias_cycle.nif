@@ -1,0 +1,11 @@
+(.nif27)
+(stmts
+ (arch arm64)
+ (type :F.0 G.0)
+ (type :G.0 F.0)
+ (proc :main.0
+  (params)
+  (result)
+  (clobber)
+  (stmts
+   (ret))))

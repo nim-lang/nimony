@@ -119,12 +119,18 @@ type
     skSysProc   ## a Linux syscall: a proctype (params in syscall ABI regs, result, clobbers)
                 ## plus a syscall number (stored in `offset`); invoked inline via `(syscall)`/`(svc)`
 
+  TypeState* = enum
+    ## How far a `(type …)` symbol has been read. Declaring the name before
+    ## reading the body lets a body name any type, itself included.
+    tsDeclared, tsReading, tsRead
+
   Symbol* = ref object
     name*: SymId      # interned identity in the main-module pool; render with
                       # `symString(pool, sym.name)` where a string is genuinely needed
                       # (foreign index lookup, dedup, diagnostics, extern emission).
     kind*: SymKind
     typ*: Type        # For procs, this is ProcT; for vars/params, the data type (StackOffT if on stack)
+    typeState*: TypeState  # skType only
     # Storage
     reg*: TagEnum     # For var/param in register (e.g. RaxTagId)
     offset*: int      # Stack offset, label position, or field offset
