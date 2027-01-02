@@ -37,6 +37,40 @@ func parseTrack(s: string; mode: TrackMode): TrackPosition =
       if c == '\\': c = '/'
   result = TrackPosition(mode: mode, line: line, col: col, filename: filename)
 
+proc parseWarningOption(config: var NifConfig; key, val: string) =
+  ## `--warning[NAME]:on|off`, which `--warning:NAME:on|off` also spells, and
+  ## the same for `--warningAsError`.
+  let bracket = key.find('[')
+  var option = normalize(key)
+  var name = ""
+  var value = val
+  if bracket >= 0 and key.endsWith("]"):
+    option = normalize(key.substr(0, bracket-1))
+    name = key.substr(bracket+1, key.len-2)
+  else:
+    let colon = val.find({':', '='})
+    name = if colon >= 0: val.substr(0, colon-1) else: val
+    value = if colon >= 0: val.substr(colon+1) else: ""
+  let kind = parseWarningKind(name)
+  if kind == NoWarning:
+    quit "unknown warning: " & name & " (supported: " & $WarnDeprecated & ")"
+  var on = true
+  case normalize(value)
+  of "", "on": discard
+  of "off": on = false
+  else: quit "invalid value for --" & option & "; expected on or off"
+  if option == "warning":
+    if on: config.warningsOff.excl kind
+    else: config.warningsOff.incl kind
+  else:
+    if on: config.warningsAsErrors.incl kind
+    else: config.warningsAsErrors.excl kind
+
+func isWarningOption(key: string): bool =
+  let k = normalize(key)
+  result = k == "warning" or k == "warningaserror" or
+    k.startsWith("warning[") or k.startsWith("warningaserror[")
+
 proc parseCommonOption*(key, val: string; config: var NifConfig;
                         moduleFlags: var set[ModuleFlag];
                         forwardArg: var bool; forwardArgLengc: var bool;
@@ -57,6 +91,12 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
   forwardArgLengc = false
   forwardArgHost = true
   result = true
+
+  if isWarningOption(key):
+    # not for a host compile: what a macro plugin uses is not this program's
+    forwardArgHost = false
+    parseWarningOption config, key, val
+    return
 
   case normalize(key)
   of "help", "h":
@@ -282,6 +322,12 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
       quit "invalid value for --parallelBuild; expected a number (0 = all cores)"
     if config.parallelBuild < 0:
       quit "invalid value for --parallelBuild; expected a number (0 = all cores)"
+  of "warnings", "w":
+    forwardArgHost = false
+    case normalize(val)
+    of "on": config.warningsOff = {}
+    of "off": config.warningsOff = {succ(NoWarning)..high(WarningKind)}
+    else: quit "invalid value for --warnings; expected on or off"
   of "novalidate":
     config.noValidate = true
   of "verbose":

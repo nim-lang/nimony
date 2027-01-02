@@ -23,7 +23,7 @@ include ".." / lib / compat2
 import ".." / lib / [symparser, intrinsics]
 import nimony_model, builtintypes, decls, asthelpers, programs,
   magics, nifconfig, semdata, sembasics,
-  semchecks, semconst, semos, renderer, features, pragmacanon, identstyle,
+  semchecks, semwarnings, semconst, semos, renderer, features, pragmacanon, identstyle,
   symtabs, typeprops, semuntyped
 
 # --- thin shims forwarding into the sem core via SemContext callbacks ---
@@ -766,7 +766,10 @@ proc semPragmas*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: 
         # Of a proc type's pragmas only `raises`, `closure` and `passive` are
         # part of the type; a pushed calling convention is for the routines
         # of the section, never for a proc type (as in Nim 2).
-        if (forProcType and pk notin {RaisesP, ClosureP, PassiveP}) or
+        # A `warning[Name]: off` is for the code of the section, not a pragma of
+        # its declarations.
+        if (n2.substructureKind == KvU and isWarningSwitch(n2.childCursor)) or
+            (forProcType and pk notin {RaisesP, ClosureP, PassiveP}) or
             (routineLocal and pk in {ImportcP, ImportcppP, ImportjsP, ExportcP,
                                      HeaderP, DynlibP, NodeclP}) or
             checkedPragmas.isChecked(n2, kind):
@@ -1313,7 +1316,8 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
       closePragmaLine()
   if it.n.pragmaKind != InvariantP: loopHead = false
   if c.phase == SemcheckSignatures and not isPragmaBlock and
-      it.n.pragmaKind in {CompileP, LinkP, PassCP, PassLP, ErrorP, PluginP, EmitP}:
+      (it.n.pragmaKind in {CompileP, LinkP, PassCP, PassLP, ErrorP, PluginP, EmitP} or
+       isWarningSwitch(it.n)):
     # A toplevel pragma line is checked in both phases, so one with an effect
     # on the module must take it in one of them, the bodies phase:
     # `compile`, `link`, `passC`, `passL` and `error` evaluate their arguments
@@ -1322,7 +1326,8 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
     # back as an expression statement). A module `plugin` queues its run, and
     # queuing it in both phases ran it twice, the second time on its own
     # output. An `emit` may name a toplevel let/var, which is only declared
-    # in the bodies phase. Re-emit the line for `SemcheckBodies`.
+    # in the bodies phase. A `warning[Name]: off` counts for the uses in the
+    # bodies. Re-emit the line for `SemcheckBodies`.
     dest.addParLe PragmasS, it.n.info
     if hasScope:
       var line = start
@@ -1522,6 +1527,7 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
         buf.addSubtree n
         skip n
       # no closing sentinel: consumers iterate with `hasMore`
+      if c.phase == SemcheckBodies: pushWarnings c, beginRead(buf)
       c.pragmaStack.add buf
     # semcheck push/pop pragmas in both SemcheckSignatures and SemcheckBodies phases
     # so that pushed pragmas works for both procs and variables
@@ -1539,6 +1545,7 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
     else:
       buildErr c, dest, it.n.info, "{.pop.} without a corresponding {.push.}"
     if c.phase == SemcheckBodies:
+      popWarnings c, it.n.info
       inc it.n
     else:
       dest.addParLe PragmasS, it.n.info
@@ -1624,6 +1631,10 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
       dest.addParRi()
       closePragmaLine()
       producesVoid c, dest, info, it.typ
+    elif hasScope and isWarningSwitch(it.n):
+      if not switchWarning(c, it.n):
+        buildErr c, dest, it.n.info, "expected `warning[Name]: on` or `off`"
+      closePragmaLine()
     else:
       buildErr c, dest, it.n.info, "unsupported pragma", it.n
       skip it.n
