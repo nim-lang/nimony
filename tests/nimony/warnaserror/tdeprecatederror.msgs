@@ -1,0 +1,1 @@
+tests/nimony/warnaserror/tdeprecatederror.nim(7, 9) Error: use new; old is deprecated [Deprecated]

@@ -194,6 +194,7 @@ proc semCompiles*(c: var SemContext; dest: var TokenBuf; it: var Item) =
     let oldInWhen = c.inWhen
     let oldTemplateInstCounter = c.templateInstCounter
     let oldExpanded = c.expanded.len
+    let oldFoldedUses = c.foldedUses.len
     let oldIncludeStackLen = c.includeStack.len
     let oldDebugAllowErrors = DebugAllowErrors in c.flags
     c.flags.incl DebugAllowErrors
@@ -215,6 +216,7 @@ proc semCompiles*(c: var SemContext; dest: var TokenBuf; it: var Item) =
     c.inWhen = oldInWhen
     c.templateInstCounter = oldTemplateInstCounter
     c.expanded.shrink(oldExpanded)
+    c.foldedUses.shrink(oldFoldedUses)
     if not oldDebugAllowErrors: c.flags.excl DebugAllowErrors
 
     skip it.n

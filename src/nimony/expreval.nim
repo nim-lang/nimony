@@ -1645,6 +1645,7 @@ proc evalExpr*(c: var SemContext, n: var Cursor;
                keepEnumFields = false): TokenBuf =
   ## When `keepEnumFields` is set, an enum constant folds to its field symbol
   ## rather than its bare ordinal, preserving the enum type.
+  recordFoldedUses c, n
   var ec = initEvalContext(addr c)
   ec.expectedType = expectedType
   ec.keepEnumFields = keepEnumFields

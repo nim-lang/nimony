@@ -5628,6 +5628,52 @@ triggers a static error. This is especially useful to rule out copy operations:
 
 
 
+### deprecated pragma
+
+The `deprecated` pragma marks a symbol that is kept for compatibility. Every use
+of it is a warning. The optional string says what to use instead:
+
+  ```nim
+  proc foo1(): int {.deprecated: "Use foo2 instead".} = 1
+
+  discard foo1() # Warning: Use foo2 instead; foo1 is deprecated [Deprecated]
+  ```
+
+It applies to routines, types, constants, variables and object fields. These
+uses are not reported:
+
+- uses of a routine's parameters and locals,
+- uses in code that is itself `.deprecated`,
+- `import` and `export` of the symbol,
+- uses in the body of another module's template or generic; compiling that
+  module reports them.
+
+
+### Warnings
+
+A warning has a name, which its message ends with. Currently there is one:
+`Deprecated`. It is switched off or on for a section of a file with
+
+  ```nim
+  {.push warning[Deprecated]: off.}
+  discard foo1()
+  {.pop.}
+  ```
+
+and without the `push`/`pop` from the pragma to the end of the enclosing `push`
+section, or of the file. Names of warnings that only Nim has are ignored, so
+that code can be shared with Nim.
+
+On the command line (or in `nimony.args`) `--warning:Deprecated:off` switches the
+warning off for the whole build, `--warnings:off` does so for all warnings, and
+`--warningAsError:Deprecated:on` turns the warning into an error. As in Nim,
+`--warning[Deprecated]:off` is accepted too.
+
+Every build reports the warnings of all of the program's modules, including the
+modules that did not change since the last build. They are printed once all
+modules are free of errors.
+
+
 ### nodecl pragma
 The `nodecl` pragma can be applied to almost any symbol (variable, proc,
 type, etc.) and is sometimes useful for interoperability with C:
