@@ -2223,6 +2223,35 @@ proc emitMemOp(g: var WebGen; t: var Cursor; widths: array[3, WidthCode]) =
     skip t
   while t.hasMore: skip t
 
+proc genMemIntrin(g: var WebGen; name: string; t: var Cursor; wantValue: bool) =
+  ## `memcpy/memmove(dst, src, n)`, `memset(dst, v, n)`, `memcmp(a, b, n)`.
+  ## The copy is overlap-safe, so BOTH copies take it. `memcmp` has no machine
+  ## form on either target: it calls the synthetic byte loop `genMemcmpFunc`
+  ## emits once.
+  # The CALLER owns the statement wrapper (`genStmt` wraps a call statement;
+  # an expression context wants a value), so this emits a bare expression.
+  case name
+  of "memcpy", "memmove":
+    if wantValue: err g, "memcpy result value not modelled"
+    g.outp.openTree MemCopy
+    emitMemOp(g, t, [wU32, wU32, wI32])
+    g.outp.closeTag
+  of "memset":
+    if wantValue: err g, "memset result value not modelled"
+    g.outp.openTree MemFill
+    emitMemOp(g, t, [wU32, wI32, wI32])
+    g.outp.closeTag
+  of "memcmp":
+    # value-returning (C's sign-of-first-difference), so unlike the copies
+    # the result IS modelled; as a statement the value simply goes unused.
+    g.needMemcmp = true
+    g.outp.openTree Call
+    g.outp.symUse g.memcmpFn
+    emitMemOp(g, t, [wU32, wU32, wI32])
+    g.outp.closeTag
+  else:
+    err g, "mem intrinsic not supported yet: " & name
+
 proc genMemRow(g: var WebGen; op: IntrinsicOp; t: var Cursor; wantValue: bool) =
   ## A block-memory row: its operands are LOCATIONS — the written one spelled
   ## `(haddr L)` (whose value is L's address), the read ones bare lvalues — and
@@ -2882,6 +2911,9 @@ proc genCallFrom(g: var WebGen; t: var Cursor; wantValue: bool) =
   else:
     skip t                                   # a tree callee: PAST the subtree,
                                              # `inc` would step into it
+  let extName = if known and ct.asmName != NoTypeSym:
+                  g.prog.cNameOfAsmName(ct.asmName)
+                else: ""
   if known and ct.syscall:
     # The syscall's C name is encoded in the target's asmName as
     # `` <c>`sys.0.<mod> `` (arkham #165 put the role in the identifier);
@@ -2901,6 +2933,14 @@ proc genCallFrom(g: var WebGen; t: var Cursor; wantValue: bool) =
       skip t
       while t.hasMore: skip t
       g.outp.closeTag
+  elif known and extName in ["memcpy", "memmove", "memset", "memcmp"]:
+    genMemIntrin(g, extName, t, wantValue)
+  elif known and extName in ["__builtin_ctz", "__builtin_clz", "__builtin_popcount",
+                              "__builtin_ctzll", "__builtin_clzll", "__builtin_popcountll"]:
+    # Nim programs never arrive here: the frontend forwards these decls to
+    # the `system/countbits_impl` wrappers. Hand-written Leng naming one is
+    # refused by name rather than linked against a symbol that is not there.
+    err g, "bit builtin `" & extName & "` has no web lowering"
   elif indirect:
     genIndirectCall(g, target, t)
   else:
