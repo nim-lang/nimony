@@ -435,11 +435,11 @@ proc moveDir*(source, dest: Path) {.raises.} =
   ##
   ## Within one filesystem the move is a single `rename`. Across filesystems
   ## (`EXDEV` on POSIX, an access error on Windows) it falls back to
-  ## `copyDir proc`_ followed by `removeDir proc`_ on `source`, as Nim does.
+  ## `copyDirWithPermissions proc`_ followed by `removeDir proc`_ on `source`.
   ##
   ## See also:
   ## * `moveFile proc <files.html#moveFile,Path,Path>`_
-  ## * `copyDir proc`_
+  ## * `copyDirWithPermissions proc`_
   ## * `createDir proc`_
   ## * `removeDir proc`_
   var s = $source
@@ -460,7 +460,14 @@ proc moveDir*(source, dest: Path) {.raises.} =
     elif r < 0:
       raise posixToErrorCode(cint(-r))
   if crossDevice:
-    copyDir(source, dest)
+    when not defined(windows):
+      if symlinkExists(s):
+        moveFile(source, dest)
+        return
+    for _ in walkDir(source, checkDir = true): break # raises if it cannot be read
+    when not defined(windows):
+      for _ in walkDir(dest): raise posixToErrorCode(ENOTEMPTY)
+    copyDirWithPermissions(source, dest)
     removeDir(source)
 
 proc getCurrentDir*(): Path {.raises.} =
