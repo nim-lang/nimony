@@ -238,6 +238,54 @@ when defined(nimNativeBackend):
         let desired = cast[T](cast[uint64](expected) - cast[uint64](val))
         if casLoop(p, expected, desired):
           return desired
+  func atomicFetchAddN*[T](p: ptr T, val: T, mem: AtomMemModel): T {.sync, inline.} =
+    discard mem
+    when defined(amd64):
+      var t = val
+      result = xaddIns(t, p)
+    elif defined(riscv32):
+      let base = cast[uint](p) and not 3'u
+      let shift = (cast[uint](p) - base) * 8
+      let bits = uint(sizeof(T) * 8)
+      let mask = ((1'u32 shl bits) - 1'u32) shl shift
+      while true:
+        let oldW = lrwIns(cast[ptr uint32](base))
+        let oldT = cast[T](oldW shr shift)
+        let newT = cast[T](cast[uint64](oldT) + cast[uint64](val))
+        let newW = (oldW and not mask) or ((cast[uint32](newT) shl shift) and mask)
+        if scwIns(newW, cast[ptr uint32](base)) == 0:
+          return oldT
+    else:
+      when defined(arm): dmbIns()
+      while true:
+        let old = loadExcl(p)
+        var desired = cast[T](cast[uint64](old) + cast[uint64](val))
+        if storeExcl(desired, p) == 0:
+          return old
+  func atomicFetchSubN*[T](p: ptr T, val: T, mem: AtomMemModel): T {.sync, inline.} =
+    discard mem
+    when defined(amd64):
+      var t = cast[T](uint64(0) - cast[uint64](val))
+      result = xaddIns(t, p)
+    elif defined(riscv32):
+      let base = cast[uint](p) and not 3'u
+      let shift = (cast[uint](p) - base) * 8
+      let bits = uint(sizeof(T) * 8)
+      let mask = ((1'u32 shl bits) - 1'u32) shl shift
+      while true:
+        let oldW = lrwIns(cast[ptr uint32](base))
+        let oldT = cast[T](oldW shr shift)
+        let newT = cast[T](cast[uint64](oldT) - cast[uint64](val))
+        let newW = (oldW and not mask) or ((cast[uint32](newT) shl shift) and mask)
+        if scwIns(newW, cast[ptr uint32](base)) == 0:
+          return oldT
+    else:
+      when defined(arm): dmbIns()
+      while true:
+        let old = loadExcl(p)
+        var desired = cast[T](cast[uint64](old) - cast[uint64](val))
+        if storeExcl(desired, p) == 0:
+          return old
 
   func atomicThreadFenceN*(mem: AtomMemModel) {.sync.} =
     discard mem
@@ -330,6 +378,18 @@ else:
       result = cast[T](cast[uint64](cFetchSub2(cast[ptr uint16](p), cast[uint16](val), m)) - cast[uint64](val))
     else:
       result = cast[T](cast[uint64](cFetchSub1(cast[ptr uint8](p), cast[uint8](val), m)) - cast[uint64](val))
+  func atomicFetchAddN*[T](p: ptr T, val: T, mem: AtomMemModel): T {.sync.} =
+    let m = cint(mem)
+    when sizeof(T) == 8: result = cast[T](cFetchAdd8(cast[ptr uint64](p), cast[uint64](val), m))
+    elif sizeof(T) == 4: result = cast[T](cFetchAdd4(cast[ptr uint32](p), cast[uint32](val), m))
+    elif sizeof(T) == 2: result = cast[T](cFetchAdd2(cast[ptr uint16](p), cast[uint16](val), m))
+    else: result = cast[T](cFetchAdd1(cast[ptr uint8](p), cast[uint8](val), m))
+  func atomicFetchSubN*[T](p: ptr T, val: T, mem: AtomMemModel): T {.sync.} =
+    let m = cint(mem)
+    when sizeof(T) == 8: result = cast[T](cFetchSub8(cast[ptr uint64](p), cast[uint64](val), m))
+    elif sizeof(T) == 4: result = cast[T](cFetchSub4(cast[ptr uint32](p), cast[uint32](val), m))
+    elif sizeof(T) == 2: result = cast[T](cFetchSub2(cast[ptr uint16](p), cast[uint16](val), m))
+    else: result = cast[T](cFetchSub1(cast[ptr uint8](p), cast[uint8](val), m))
   func atomicThreadFenceN*(mem: AtomMemModel) {.sync.} =
     cThreadFence(cint(mem))
   func atomicSpinHint*() =

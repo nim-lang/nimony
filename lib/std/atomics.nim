@@ -34,11 +34,9 @@ proc builtinCompareExchangeN[T: Trivial](p: ptr T; expected: ptr T; desired: T;
   atomicCompareExchangeN(p, expected, desired, weak,
     cast[AtomMemModel](succ), cast[AtomMemModel](fail))
 proc builtinFetchAdd[T: SomeInteger](p: ptr T; val: T; mem: cint): T {.inline.} =
-  cast[T](cast[uint64](atomicAddFetch(p, val, cast[AtomMemModel](mem))) -
-          cast[uint64](val))
+  atomicFetchAddN(p, val, cast[AtomMemModel](mem))
 proc builtinFetchSub[T: SomeInteger](p: ptr T; val: T; mem: cint): T {.inline.} =
-  cast[T](cast[uint64](atomicSubFetch(p, val, cast[AtomMemModel](mem))) +
-          cast[uint64](val))
+  atomicFetchSubN(p, val, cast[AtomMemModel](mem))
 proc builtinFetchAnd[T: SomeInteger](p: ptr T; val: T; mem: cint): T {.inline.} =
   var expected = atomicLoadN(p, cast[AtomMemModel](mem))
   while true:
