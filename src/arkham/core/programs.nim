@@ -49,9 +49,10 @@ type
     sysNr*: int              ## x86-64 Linux syscall number (when `syscall`)
     sysNrA64*: int           ## AArch64 Linux syscall number (when `syscall`); `-1` if
                              ## the name has no syscall on that arch
-    memIntrin*: string       ## non-empty → a mem* intrinsic (memcpy/…) lowered inline
-    bitBuiltin*: string      ## non-empty → a GCC bit builtin (`__builtin_ctzll`, …)
-                             ## lowered inline to a native bit instruction (bsf/bsr/…)
+    wasmMem*: string         ## non-empty → `__builtin_wasm_memory_size`/`_grow`: the
+                             ## web back end lowers these inline to the page pair.
+                             ## (The GCC bit builtins that once shared this slot are
+                             ## rewritten to wrapper calls by the frontend.)
     retFloat*: bool          ## true → returns a float (in v0)
     retType*: Cursor         ## the proc's return-type cursor (for `getType`)
     sigType*: Cursor         ## the proc's SIGNATURE as a `(proctype …)` — the type of the
@@ -129,9 +130,6 @@ type
     callTarget*: Table[SymId, CallTarget]   ## Leng proc symbol → how to call it
     instrTarget*: Table[SymId, InstrTarget] ## Leng proc symbol → which instruction(s)
                                             ## an `(instr …)` on it emits
-    memIntrinsics*: Table[SymId, IntrinsicOp] ## the block-memory row procs this
-                                            ## module applies, and the row each one
-                                            ## applies (`memIntrinsicProcs`)
     procs*: seq[ProcInfo]                   ## internal procs to emit (entry first)
     syscalls*: seq[SyscallProc]             ## syscalls used → one `(syproc …)` decl each
     globals*: Table[SymId, Cursor]          ## global (gvar/const) var symbol → its decl cursor
@@ -1067,21 +1065,9 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
           # `(instr …)`, which never routes through `callTarget`.
           result.instrTarget[pname] = InstrTarget(op: intrinsic, retType: retType,
                                                   argBits: firstIntParamBits(procStart))
-        elif importcN in ["memcpy", "memmove", "memset", "memcmp"]:
-          # C mem* intrinsic: lowered inline (no libc dependency) — see genMemIntrin.
-          result.callTarget[pname] = CallTarget(memIntrin: importcN, retType: retType, sigType: sigType)
-        elif importcN in ["__builtin_ctzll", "__builtin_ctz",
-                          "__builtin_clzll", "__builtin_clz",
-                          "__builtin_popcountll", "__builtin_popcount",
-                          "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64",
-                          "__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
-          # GCC bit builtin (count-trailing/leading-zeros, popcount, byte-swap):
-          # lowered inline to a native bit instruction — no libc/extproc. See
-          # `emitBitBuiltin`. (nimony's `firstSetBit`/`countTrailingZeroBits`
-          # reach `ctz64` ⇒ `__builtin_ctzll` ⇒ a single `bsf`; clz and clzll
-          # share the path, splitting a 64-bit operand on 32-bit targets and
-          # using a SWAR fallback on baseline RV32.)
-          result.callTarget[pname] = CallTarget(bitBuiltin: importcN, retType: retType, sigType: sigType)
+        elif importcN in ["__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
+          result.callTarget[pname] = CallTarget(asmName: result.lengSym(extprocAsmName(importcN, thisModuleSuffix(result))),
+                                                wasmMem: importcN, retType: retType, sigType: sigType)
         elif result.rawSyscalls and importcN.len > 0 and
             lookupSyscall(importcN, result.freebsd).found:
           # A Linux syscall: lowered to a raw kernel trap (no libc, no PLT). Emitted
@@ -1281,19 +1267,14 @@ proc foreignCallTarget*(p: var Program; sym: SymId): CallTarget =
     while d.hasMore: skip d                    # body
   let sigType = procSigType(declCur)
   # A cross-module call must classify the foreign decl EXACTLY as the owning
-  # module's pass 0 did (see `collect`): an `importc`'d syscall / mem*
-  # intrinsic / bit builtin is lowered inline (or to a `<name>.sys.<mod>` syproc
-  # the foreign module emits), NOT called by its plain `<name>.0.<mod>` symbol —
-  # which would be an unresolved extern. The asm symbol for a foreign syscall is
-  # the foreign module's `<importc>.sys.<that module>` (its suffix is `s.module`).
-  if importcN in ["memcpy", "memmove", "memset", "memcmp"]:
-    result = CallTarget(memIntrin: importcN, retType: retType, sigType: sigType)
-  elif importcN in ["__builtin_ctzll", "__builtin_ctz",
-                    "__builtin_clzll", "__builtin_clz",
-                    "__builtin_popcountll", "__builtin_popcount",
-                    "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64",
-                    "__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
-    result = CallTarget(bitBuiltin: importcN, retType: retType, sigType: sigType)
+  # module's pass 0 did (see `collect`): an `importc`'d syscall is lowered
+  # to a `<name>.sys.<mod>` syproc the foreign module emits, NOT called by
+  # its plain `<name>.0.<mod>` symbol — which would be an unresolved extern.
+  # The asm symbol for a foreign syscall is the foreign module's
+  # `<importc>.sys.<that module>` (its suffix is `s.module`).
+  if importcN in ["__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
+    result = CallTarget(asmName: p.lengSym(extprocAsmName(importcN, s.module)),
+                        wasmMem: importcN, retType: retType, sigType: sigType)
   elif p.rawSyscalls and importcN.len > 0 and lookupSyscall(importcN, p.freebsd).found:
     let (_, x64Nr, a64Nr) = lookupSyscall(importcN, p.freebsd)
     result = CallTarget(asmName: p.lengSym(syprocAsmName(importcN, s.module)), extern: false,
@@ -1328,6 +1309,20 @@ proc instrTargetOf*(p: var Program; sym: SymId): InstrTarget =
   ## module's embedded index and classified the SAME way that module's pass 0 did
   ## — the pragma travels with the declaration, so there is nothing to re-derive.
   if p.instrTarget.hasKey(sym): return p.instrTarget.getOrQuit(sym)
+  block:
+    # A self-module reference can arrive module-qualified while collect
+    # registered the decl under its local (module-less) id — the two pool
+    # ids differ only in the module field. Retry under the local form
+    # before treating the symbol as foreign/unknown.
+    let rec = p.pool.sym(sym)
+    if rec.module == p.thisModule and rec.module != StrId(0):
+      var localRec = rec
+      localRec.module = StrId(0)
+      let localId = p.pool.symbols.getOrIncl(localRec)
+      if p.instrTarget.hasKey(localId):
+        result = p.instrTarget.getOrQuit(localId)
+        p.instrTarget[sym] = result
+        return
   var found = false
   let declCur = lookupForeignDecl(p, sym, found)
   if not found:
@@ -1788,104 +1783,6 @@ proc collectInstrCallees(n: Cursor; seen: var HashSet[SymId];
   n.loopInto:
     collectInstrCallees(n, seen, order, facts)
     skip n
-
-proc memIntrinsicProcs*(p: var Program): Table[SymId, IntrinsicOp] =
-  ## Every intrinsic proc APPLIED in this module whose row is a block-memory row
-  ## (`zeroMemIns`/`copyMemIns`/`cmpMemIns`), mapped to that row. Only an
-  ## application whose byte count is a RUNTIME value runs a loop
-  ## (`memRowIsLoop`); the analyser and the planner see that one as a call point.
-  result = initTable[SymId, IntrinsicOp]()
-  var seen = initHashSet[SymId]()
-  var callees: seq[SymId] = @[]
-  for pi in p.procs:
-    if pi.isAsm: continue
-    var b = pi.decl
-    b.into:
-      inc b; skip b; skip b; skip b             # name, params, ret, pragmas
-      while b.hasMore: (collectInstrCallees(b, seen, callees, p.facts); skip b)
-  for id in callees:
-    let op = instrTargetOf(p, id).op
-    if op.isMemOp: result[id] = op
-
-# ── the block-memory rows ─────────────────────────────────────────────────────
-#
-#   (instr zeroMemIns (haddr D) [N])
-#   (instr copyMemIns (haddr D) S [N])
-#   (instr cmpMemIns  A B [N])                 ; a value: memcmp's sign
-#
-# The operands are LOCATIONS: the written one is spelled `(haddr D)` like every
-# intrinsic's `var` operand, the read ones are the lvalues themselves. The byte
-# count is optional and defaults to the size of the first location's type. They
-# are instructions like any other: `x = 0`, a move, a compare, or straight-line
-# memory operations for an aggregate or a span. Only a count that is not a
-# literal needs a loop, which is lowered like a call to C's `memset`/`memcpy`/
-# `memcmp` and is therefore a call point (`memRowIsLoop`).
-
-proc memRowOperands*(instr: Cursor): seq[Cursor] =
-  ## The operands of the row application `instr`, past the callee.
-  result = @[]
-  var n = instr
-  n.into:
-    skip n                                      # the callee
-    while n.hasMore: (result.add n; skip n)
-
-proc memRowLoc*(n: Cursor): Cursor =
-  ## The location an operand names: `(haddr L)` → `L`, a bare lvalue → itself.
-  result = n
-  if n.kind == TagLit and n.exprKind == HaddrC: inc result
-
-proc isConstCount*(n: Cursor): bool =
-  ## Is the byte count `n` a compile-time constant — a literal, `sizeof`/`alignof`,
-  ## or `+ - *` over integer types of such, through conversions? Syntactic, so the
-  ## analyser can ask it; `constFold` evaluates every such expression (it refuses
-  ## only division by zero, out-of-range shifts and non-integer types, which this
-  ## excludes), so the emitter's fold never disagrees with this answer.
-  case n.kind
-  of IntLit, UIntLit: result = intVal(n) >= 0 or n.kind == UIntLit
-  of TagLit:
-    case n.exprKind
-    of SizeofC, AlignofC: result = true
-    of SufC, ParC:
-      var t = n; inc t
-      result = isConstCount(t)
-    of ConvC, CastC:
-      var t = n; inc t
-      result = t.typeKind in {IT, UT, CT}
-      if result: (skip t; result = isConstCount(t))
-    of AddC, SubC, MulC:
-      var t = n
-      t.into:
-        result = t.typeKind in {IT, UT, CT}
-        skip t                                  # the operation's type
-        while t.hasMore:
-          if result: result = isConstCount(t)
-          skip t
-    else: result = false
-  else: result = false
-
-proc memRowCountArg*(ops: seq[Cursor]; op: IntrinsicOp): Cursor =
-  ## The byte-count operand, or a nil cursor when it is absent (then the count is
-  ## the size of the first location's type).
-  let nLoc = memLocOperands(op)
-  result = if ops.len > nLoc: ops[nLoc] else: default(Cursor)
-
-proc memRowIsLoop*(instr: Cursor; op: IntrinsicOp): bool =
-  ## A row whose byte count is a runtime value: lowered as a loop, a call point.
-  let n = memRowCountArg(memRowOperands(instr), op)
-  not cursorIsNil(n) and not isConstCount(n)
-
-proc memRowArgs*(instr: Cursor; op: IntrinsicOp; lits: var TokenBuf): seq[Cursor] =
-  ## The loop's three operands in the order it takes them — `(dest, 0, n)` for a
-  ## fill, `(dest, src, n)` / `(a, b, n)` otherwise; the first `memLocOperands(op)`
-  ## are LOCATIONS, of which the emitter passes the address. The fill byte is a
-  ## literal in `lits`, which the caller keeps alive while the cursors are in use
-  ## (a literal needs no position lookup, so a cursor into another buffer is fine
-  ## there).
-  let args = memRowOperands(instr)
-  lits.addIntLit 0
-  result = @[args[0]]
-  result.add(if op == ZeroMemOp: cursorAt(lits, 0) else: args[1])
-  result.add args[memLocOperands(op)]
 
 proc aggrByteSize*(p: var Program; typeSym: SymId): int =
   var d = lookupType(p, typeSym)

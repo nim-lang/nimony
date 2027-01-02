@@ -685,25 +685,6 @@ proc workOp*(g: var CodeGen; op: X64Inst; work: Reg; val: Location) =
   if val.kind == Imm: g.binImm(op, work, val.ival)
   else: g.binReg(op, work, val.r)
 
-proc genAtomicLoopRmw*(g: var CodeGen; dst, pReg, work: Reg; val: Location;
-                      pointee: Cursor; op: X64Inst) =
-  ## `rax = [p]; loop: work = rax op val; lock cmpxchg [p], work; jne loop`. There
-  ## is no lock-prefixed fetch form for and/or/xor that yields the old value, so
-  ## spin on `cmpxchg` — whose comparand register is architecturally `rax`. The old
-  ## value ends up there and moves to `dst` once the loop is left.
-  let lDone = g.freshLabel()
-  g.ab.tree MovX64: (g.emReg RAX; g.emMemAt(pReg, pointee))   # rax = [p]
-  g.emitLoop:
-    g.movReg(work, RAX)
-    g.workOp(op, work, val)                         # work = rax op val (the new value)
-    g.ab.tree LockX64:
-      g.ab.tree CmpxchgX64:
-        g.emMemAt(pReg, pointee)
-        g.emReg work                                # if [p]==rax: [p]=work else rax=[p]
-    g.emJcc(JeX64, lDone)                           # cmpxchg succeeded (ZF=1) → exit forward
-  g.emLab(lDone)                                    # else fall to the back-edge and retry
-  g.movReg(dst, RAX)
-
 proc emitIntrinsicOps*(g: var CodeGen; op: IntrinsicOp; argBits: int;
                       dst, src0: Reg; rotCount: int64) =
   ## Emit one intrinsic row's instruction(s) on ALREADY-PLACED operands. Shared by
@@ -714,20 +695,15 @@ proc emitIntrinsicOps*(g: var CodeGen; op: IntrinsicOp; argBits: int;
   ## already seeded `dst` from operand 0 and passes `src0 == dst`.
   let bits = if argBits in [8, 16, 32]: 32 else: 64
   case op
-  of BsfOp, CtzOp:
+  of BsfOp:
     # count-trailing-zeros == index of the least-significant set bit. `src == 0` is
     # undefined (the row says so); nimony's callers guard the zero case.
     g.ab.tree BsfX64: (g.emReg dst; g.emReg src0)
   of BsrOp:
     g.ab.tree BsrX64: (g.emReg dst; g.emReg src0)
-  of ClzOp:
-    # `__builtin_clz` counts leading zeros; BSR yields the index of the HIGHEST set
-    # bit, and `clz == (W-1) - bsr`, which for a power-of-two W is `bsr xor (W-1)`.
-    g.ab.tree BsrX64: (g.emReg dst; g.emReg src0)
-    g.ab.tree XorX64: (g.emReg dst; g.ab.intLit(bits - 1))
-  of PopcntOp, PopcountOp:
+  of PopcntOp:
     g.ab.tree PopcntX64: (g.emReg dst; g.emReg src0; g.ab.intLit bits)
-  of BswapPinnedOp, BswapOp:
+  of BswapPinnedOp:
     # x86 BSWAP r16 is undefined, so a 16-bit swap is a 32-bit BSWAP whose two low
     # bytes end up in bits 16..31 — shift them back down.
     if argBits == 16:
@@ -1477,7 +1453,7 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location;
         # check) clobbers the volatiles between the base's materialization and
         # its use, so the base subtree must take survivors.
         var idxPeek = n; skip idxPeek
-        let held = heldBase or subtreeHasCall(idxPeek, g.prog.memIntrinsics)
+        let held = heldBase
         let clob = g.sealIndexClobbers(idxPeek)      # nor a register the index pins
         g.emitLvalWalk(n, globBase, held)   # base (stack array, deref, or global)
         g.plan.unseal clob
@@ -1488,7 +1464,7 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location;
       let patC = n
       n.into:
         var idxPeek = n; skip idxPeek                # same base-vs-calling-index hazard
-        let held = heldBase or subtreeHasCall(idxPeek, g.prog.memIntrinsics)
+        let held = heldBase
         let clob = g.sealIndexClobbers(idxPeek)
         let home = if n.kind == Symbol and not held and lvalHasComputedPart(patC):
                      g.plan.locationOfSym(n.symId, cursorToPosition(g.buf[], n))

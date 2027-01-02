@@ -74,56 +74,13 @@ func cBuiltinFor*(op: IntrinsicOp; bits: int): string =
   ## macro. Target-pinned rows have no portable C spelling by construction and
   ## return "" — the C backend rejects them rather than guessing an equivalent.
   case op
-  of CtzOp:      (if bits <= 32: "__builtin_ctz" else: "__builtin_ctzll")
-  of ClzOp:      (if bits <= 32: "__builtin_clz" else: "__builtin_clzll")
-  of PopcountOp: (if bits <= 32: "__builtin_popcount" else: "__builtin_popcountll")
-  of BswapOp:
-    if bits <= 16: "__builtin_bswap16"
-    elif bits <= 32: "__builtin_bswap32"
-    else: "__builtin_bswap64"
-  # The atomics map back to the `__atomic_*` builtins their declarations used to
-  # `importc` directly, so the generated C is unchanged by their becoming rows.
-  # `bits` is not consulted: unlike the bit-counting builtins these are
-  # type-generic in GCC — the width comes from the pointer argument — which is
-  # also why `intrinsicOfCallee` leaves `bits` at 0 here (the first param is a
-  # `ptr T`, not an integer).
-  of AtomicLoadOp: "__atomic_load_n"
-  of AtomicStoreOp: "__atomic_store_n"
-  of AtomicExchangeOp: "__atomic_exchange_n"
-  of AtomicCompareExchangeOp: "__atomic_compare_exchange_n"
-  of AtomicFetchAddOp: "__atomic_fetch_add"
-  of AtomicFetchSubOp: "__atomic_fetch_sub"
-  of AtomicFetchAndOp: "__atomic_fetch_and"
-  of AtomicFetchOrOp: "__atomic_fetch_or"
-  of AtomicFetchXorOp: "__atomic_fetch_xor"
-  of AtomicAddFetchOp: "__atomic_add_fetch"
-  of AtomicSubFetchOp: "__atomic_sub_fetch"
-  of AtomicTestAndSetOp: "__atomic_test_and_set"
-  of AtomicClearOp: "__atomic_clear"
-  of AtomicThreadFenceOp: "__atomic_thread_fence"
-  of AtomicSignalFenceOp: "__atomic_signal_fence"
-  # Not a `__builtin_*` but a PRELUDE macro, and it has to be: which spelling a
-  # spin hint has is a property of the C compiler's target, and this side does
-  # not know it. `__builtin_ia32_pause` does not exist off x86 and there is no
-  # portable ARM equivalent to name instead, so the choice belongs in the `#if`
-  # the C compiler itself evaluates (`cprelude.NIM_CPU_RELAX`). The call shape is
-  # what matters here, and a function-like macro has exactly the one `genInstr`
-  # emits.
-  of CpuRelaxOp: "NIM_CPU_RELAX"
-  # Location operands render as `&L`; see `genInstr` for the optional size.
-  of ZeroMemOp: "__builtin_memset"
-  of CopyMemOp: "__builtin_memcpy"
-  of CmpMemOp: "__builtin_memcmp"
-  # gcc/clang expand these inline (`sqrtsd`), with an errno slow path for a
-  # negative operand unless `-fno-math-errno`.
   of SqrtOp: (if bits == 32: "__builtin_sqrtf" else: "__builtin_sqrt")
-  # Inline (`frintm`, `roundsd`) only where the target has the instruction;
-  # elsewhere a libm call, which is why `std/math` uses these on arm64 alone.
   of FloorOp: (if bits == 32: "__builtin_floorf" else: "__builtin_floor")
   of CeilOp: (if bits == 32: "__builtin_ceilf" else: "__builtin_ceil")
   of TruncOp: (if bits == 32: "__builtin_truncf" else: "__builtin_trunc")
   of RoundOp: (if bits == 32: "__builtin_roundf" else: "__builtin_round")
   else: ""
+
 
 proc isImportC*(m: var MainModule; n: Cursor): bool =
   if n.kind in {Symbol, SymbolDef}:

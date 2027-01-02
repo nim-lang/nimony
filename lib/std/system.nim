@@ -362,7 +362,7 @@ proc setPassiveWaitHook*(hook: proc () {.nimcall.}) {.inline.} =
   ## cannot starve the pool of the very worker that would resume it.
   passiveWaitHook = hook
 
-func builtinCpuRelax() {.intrinsic: "CpuRelax".}
+func builtinCpuRelax() = atomicSpinHint()
 
 proc iterStep(j: ptr Join) =
   ## Used by the compiler: runs `j.resume` until the coroutine stops. For a

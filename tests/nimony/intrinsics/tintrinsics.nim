@@ -1,19 +1,18 @@
-# Portable intrinsics: `{.intrinsic: "X".}` declares a proc that IS an opcode.
-# The C backend lowers each to the matching `__builtin_*`; the native backend
-# (arkham) emits the instruction directly — `bsf` on x86-64, `rbit`+`clz` on
-# AArch64, and AdvSIMD/SWAR for the population count — with no ABI call in
-# either case.
+# The bit operations: ordinary Nim definitions (`system`/`std/bitops`)
+# over pinned instruction rows, selected by target defines inside the
+# definitions — `bsf` on x86-64, `rbit`+`clz` on AArch64, a software
+# formula where the target has no instruction. No caller `when`.
 
-import std/assertions
+import std/[assertions, bitops]
 
-proc ctz32(x: uint32): int32 {.intrinsic: "Ctz".}
-proc ctz64(x: uint64): int32 {.intrinsic: "Ctz".}
-proc clz32(x: uint32): int32 {.intrinsic: "Clz".}
-proc clz64(x: uint64): int32 {.intrinsic: "Clz".}
-proc popcount32(x: uint32): int32 {.intrinsic: "Popcount".}
-proc popcount64(x: uint64): int32 {.intrinsic: "Popcount".}
-proc bswap32(x: uint32): uint32 {.intrinsic: "Bswap".}
-proc bswap64(x: uint64): uint64 {.intrinsic: "Bswap".}
+proc ctz32(x: uint32): int32 = trailingZeroBits(x).int32
+proc ctz64(x: uint64): int32 = trailingZeroBits(x).int32
+proc clz32(x: uint32): int32 = leadingZeroBits(x).int32
+proc clz64(x: uint64): int32 = leadingZeroBits(x).int32
+proc popcount32(x: uint32): int32 = countBits32(x).int32
+proc popcount64(x: uint64): int32 = countBits64(x).int32
+proc bswap32(x: uint32): uint32 = byteSwap(x)
+proc bswap64(x: uint64): uint64 = byteSwap(x)
 
 proc main =
   assert ctz64(65536'u64) == 16'i32

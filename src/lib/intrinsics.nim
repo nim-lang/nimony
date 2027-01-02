@@ -35,12 +35,6 @@ import platform
 type
   IntrinsicOp* = enum
     NoIntrinsicOp
-    # ── portable (`{.intrinsic: "X".}`): a lowering exists on every target,
-    #    possibly as several instructions.
-    CtzOp
-    ClzOp
-    PopcountOp
-    BswapOp
     # ── target-pinned (`{.instruction: "X".}`): exactly one machine instruction.
     #    The name is the nifasm instruction tag.
     BsfOp
@@ -52,6 +46,12 @@ type
     ClzPinnedOp
     RbitOp
     RevOp
+    CtzPinnedOp                  ## Zbb `ctz`: the one count-trailing-zeros
+                                 ## spelling that is a single instruction.
+    CpopOp                       ## Zbb `cpop`: population count, one instruction.
+    VpopcntOp                    ## A64 `vpopcnt`: AdvSIMD byte-count + reduce,
+                                 ## staged through the float bridge (the emitter drops
+                                 ## to SWAR when the bridge is busy).
     # ── flags. Two shapes: an instruction that defines flags and returns
     #    nothing, and a zero-operand `bool` that reads one. There is no flag
     #    type and no flag variable — see `doc/intrinsics.md` §6.
@@ -82,36 +82,6 @@ type
     NotOp
     IncOp
     DecOp
-    # ── atomics (`{.intrinsic: "AtomicX".}`). Portable: every target has a
-    #    lock-free lowering, though rarely as one instruction — x86-64 spells an
-    #    RMW `lock xadd` / a `lock cmpxchg` retry loop, AArch64 an LL/SC
-    #    `ldaxr`/`stlxr` loop. That is precisely what `icPortable` means, and it
-    #    is why these are rows here rather than `importc: "__atomic_*"` calls:
-    #    an atomic is an opcode, and calling it a call made every consumer treat
-    #    an inline instruction sequence as an ABI call point.
-    AtomicLoadOp
-    AtomicStoreOp
-    AtomicExchangeOp
-    AtomicCompareExchangeOp
-    AtomicFetchAddOp
-    AtomicFetchSubOp
-    AtomicFetchAndOp
-    AtomicFetchOrOp
-    AtomicFetchXorOp
-    AtomicAddFetchOp
-    AtomicSubFetchOp
-    AtomicTestAndSetOp
-    AtomicClearOp
-    AtomicThreadFenceOp
-    AtomicSignalFenceOp
-    # ── the spin-wait hint (`{.intrinsic: "CpuRelax".}`). Portable in the same
-    #    sense the fences are: every target has the mechanism and no two spell it
-    #    alike — `pause` on x86-64, `yield` on both Arm profiles, nothing at all
-    #    on a target that has neither. Deliberately not one of the atomics above
-    #    (`isAtomic` is an ordinal range, and this row shares none of their
-    #    machinery): it moves no data, touches no cell and orders nothing. It is
-    #    a hint to the core that the loop around it is waiting on another core.
-    CpuRelaxOp
     # ── AdvSIMD/NEON vector rows (`{.instruction.}`, AArch64). The shoggoth
     #    vectorizer synthesizes their declarations and emits `(instr …)`
     #    applications; user code can also declare them. The vector value type is
@@ -285,23 +255,6 @@ type
     CsellsOp
     CselhiOp
     CselhsOp
-    # ── block memory operations (`{.intrinsic: "zeroMemIns".}` …). Portable.
-    #    The operands are locations, not pointers: `zeroMemIns(x)` names `x`
-    #    itself. The written one is spelled `(haddr x)`, like every intrinsic's
-    #    `var` operand, and the read ones are the bare lvalues (see `ptLoc`), so
-    #    nothing forces a scalar local out of its register: on a scalar the op
-    #    is `x = 0`, a move or a compare, on an aggregate or a span straight-line
-    #    memory operations. Only a byte count that is not a literal makes it a
-    #    loop (in arkham a call point, like the C function). The byte count is
-    #    optional (`ptOptSize`): absent, it is the size of the first operand's
-    #    type, which is what the back ends know best anyway; present, the op
-    #    covers that many bytes starting at the location (an array span — what
-    #    shoggoth's `memidioms` emits for a fill/copy loop). Rows rather than
-    #    `importc` calls so a pass can emit one in any module by declaring it
-    #    there, and an intrinsic declaration has no body for DCE to keep alive.
-    ZeroMemOp    # zeroMemIns(dest: var T [; size: int])
-    CopyMemOp    # copyMemIns(dest: var T; src: T [; size: int]) — no overlap
-    CmpMemOp     # int32 = cmpMemIns(a, b: T [; size: int]) — memcmp's sign
     # ── floating point. IEEE 754 requires `sqrt` to be correctly rounded, and
     #    every FPU this table targets implements exactly that operation in one
     #    instruction (`sqrtsd`/`sqrtss`, `fsqrt`) — a software root is the
@@ -389,6 +342,24 @@ type
     #    are argc/argv/envp, which a firmware application does not have. The row
     #    answers with the cell's ADDRESS: one `lea`, like `TraceTable`.
     EfiArgsOp
+    # ── pinned atomic fragments. One instruction each; the atomic
+    #    operations themselves are Nim definitions over these in
+    #    `lib/std/atomics` (retry loops and all), not rows here.
+    LdaxrOp
+    StlxrOp
+    LdarOp
+    StlrOp
+    LdrexOp
+    StrexOp
+    LrwOp
+    ScwOp
+    XaddOp
+    CmpxchgOp                    ## `lock cmpxchg`: expected in RAX (inout
+                                 ## operand 0), desired, cell.
+    DmbOp
+    MfenceOp
+    PauseOp
+    YieldOp
 
   IntrinsicClass* = enum
     ## What kind of name the opcode is — fixed when the row is authored, and not
@@ -523,8 +494,9 @@ type
 
 const
   IntrinsicNames*: array[IntrinsicOp, string] = [
-    "", "Ctz", "Clz", "Popcount", "Bswap",
+    "",
     "bsf", "bsr", "popcnt", "bswap", "rol", "ror", "clz", "rbit", "rev",
+    "ctz", "cpop", "vpopcnt",
     "cmp", "test",
     # nifasm's own condition tags, verbatim — `of` and `no` included. They were
     # once `ovf`/`novf` because the pragma argument was an identifier, and a Nim keyword
@@ -538,15 +510,10 @@ const
     # reconcile, and a reader of one file can trust the other.
     "add", "sub", "and", "or", "xor", "shl", "shr", "sar",
     "neg", "not", "inc", "dec",
-    # The atomics are portable rows, so — like `Ctz`/`Bswap` — the name is a
-    # capitalised opcode rather than a mnemonic: there is no single instruction to
+    # The atomics are portable rows, so the name is a capitalised opcode
+    # rather than a mnemonic: there is no single instruction to
     # name after. It reads as the C builtin with the `__atomic_` prefix dropped and
     # the words joined, which is the mapping the C back end then undoes.
-    "AtomicLoad", "AtomicStore", "AtomicExchange", "AtomicCompareExchange",
-    "AtomicFetchAdd", "AtomicFetchSub", "AtomicFetchAnd", "AtomicFetchOr",
-    "AtomicFetchXor", "AtomicAddFetch", "AtomicSubFetch",
-    "AtomicTestAndSet", "AtomicClear", "AtomicThreadFence", "AtomicSignalFence",
-    "CpuRelax",
     # The vector rows: the source name is the nifasm tag, as everywhere above.
     "fldrq", "fstrq", "vfadd", "vfsub", "vfmul", "vfmla", "vdup", "vaddv",
     "vpair8", "vpadal16", "vaddv32", "vzero",
@@ -562,7 +529,6 @@ const
     "adds3", "adcs3", "subs3", "sbcs3", "mul3", "umulh", "umull", "umlal", "bic3",
     "cseleq", "cselne", "csellt", "cselle", "cselgt", "cselge", "csello",
     "csells", "cselhi", "cselhs",
-    "zeroMemIns", "copyMemIns", "cmpMemIns",
     "Sqrt", "Floor", "Ceil", "Trunc", "Round",
     "cli", "sti", "hlt", "int3", "ud2", "swapgs", "iretq", "lretq",
     "pushfq", "popfq", "push", "pop",
@@ -573,7 +539,9 @@ const
     "wrcr0", "wrcr3", "wrcr4", "wrcr8",
     "wrds", "wres", "wrss", "wrfs", "wrgs",
     "vmrun", "vmload", "vmsave", "clgi", "stgi", "invlpga",
-    "EfiArgs"]
+    "EfiArgs",
+    "ldaxr", "stlxr", "ldar", "stlr", "ldrex", "strex", "lrw", "scw",
+    "xadd", "cmpxchg", "dmb", "mfence", "pause", "yield"]
 
   Imm8 = [ptImmLit, ptNone, ptNone, ptNone, ptNone, ptNone]
     ## one operand, and the instruction encodes it — see `ptImmLit`.
@@ -581,6 +549,9 @@ const
   InoutFirst = [roInout, roIn, roIn, roIn, roIn, roIn]  ## operand 0 read and written
   NoOps = [ptNone, ptNone, ptNone, ptNone, ptNone, ptNone]     ## no operands at all
   Un = [ptAnyIntW, ptNone, ptNone, ptNone, ptNone, ptNone]     ## one integer source
+  PtrUn = [ptPtrW, ptNone, ptNone, ptNone, ptNone, ptNone]       ## one pointer source
+  ValPtr = [ptValW, ptPtrW, ptNone, ptNone, ptNone, ptNone]      ## value, then its cell
+  CmpXchgShape = [ptValW, ptValW, ptPtrW, ptNone, ptNone, ptNone] ## expected, desired, cell
   UnCount = [ptAnyIntW, ptAnyInt, ptNone, ptNone, ptNone, ptNone] ## a value plus a count
   Bin = [ptAnyIntW, ptAnyIntW, ptNone, ptNone, ptNone, ptNone] ## two same-width int sources
   FUn = [ptFloatW, ptNone, ptNone, ptNone, ptNone, ptNone]     ## one float source
@@ -701,28 +672,6 @@ const
                  params: NoOps, roles: AllIn, ret: ptNone,
                  widths: {}, tie: -1, effects: {}, uses: {}, defs: {}),
 
-    # ── portable ───────────────────────────────────────────────────────────
-    # `Ctz`/`Clz`/`Popcount` count bits, so the result is an `int32` on every
-    # target regardless of the operand width — matching `__builtin_ctz` and
-    # nimony's `countTrailingZeroBits` family.
-    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,
-                 params: Un, roles: AllIn, ret: ptInt32,
-                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,
-                 params: Un, roles: AllIn, ret: ptInt32,
-                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    # `Popcount` lowers to SSE4.2 `POPCNT` on x86-64, AdvSIMD `vpopcnt` on AArch64,
-    # and a SWAR expansion on Cortex-M/RV32. RV32 selects the Zbb `cpop`
-    # instruction when the feature is enabled and keeps the expansion otherwise;
-    # 64-bit operands on the 32-bit targets are counted a word at a time.
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 1,
-                 params: Un, roles: AllIn, ret: ptInt32,
-                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    # A byte swap preserves the width, so `W` appears on both sides.
-    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,
-                 params: Un, roles: AllIn, ret: ptAnyIntW,
-                 widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-
     # ── x86-64 ─────────────────────────────────────────────────────────────
     # `bsf`/`bsr` leave the destination unmodified when the source is zero, so
     # they are strictly `inout` on the machine. The row declares the result a
@@ -757,15 +706,24 @@ const
                  widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
 
     # ── AArch64 ────────────────────────────────────────────────────────────
-    # Three-address, so no tie. `clz(rbit(x))` is the a64 `Ctz`; RV32's
-    # `clz`/`rev` gate on Zbb; `rbit` stays A64-only.
-    IntrinsicRow(cls: icPinned, targets: {A64, Rv32}, exts: {ceZbb}, arity: 1,
+    # Three-address, so no tie. `clz(rbit(x))` is the a64 `Ctz`; Rv32's bit
+    # scans gate on Zbb, ThumbM has `clz`/`rbit`/`rev` in hardware.
+    IntrinsicRow(cls: icPinned, targets: {A64, Rv32, ThumbM}, exts: {ceZbb}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {A64, ThumbM}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {A64, Rv32}, exts: {ceZbb}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {A64, Rv32, ThumbM}, exts: {ceZbb}, arity: 1,
+                 params: Un, roles: AllIn, ret: ptAnyIntW,
+                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {Rv32}, exts: {ceZbb}, arity: 1,
+                 params: Un, roles: AllIn, ret: ptAnyIntW,
+                 widths: {32'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {Rv32}, exts: {ceZbb}, arity: 1,
+                 params: Un, roles: AllIn, ret: ptAnyIntW,
+                 widths: {32'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,          # vpopcnt
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 
@@ -914,94 +872,6 @@ const
                  widths: IntWidths, tie: -1, effects: {}, uses: {}, defs: AllButCarry),
 
     # ── atomics ────────────────────────────────────────────────────────────
-    # `tie` stays -1 throughout even though several x86 lowerings are two-address
-    # (`lock xadd [p], r` returns the old value in `r`). `tie` names an alias the
-    # allocator must arrange between a result and a declared operand; here the
-    # register that gets destroyed is the sequence's own, seeded from an operand by
-    # the back end. Spelling that as a tie would over-constrain AArch64, whose LL/SC
-    # loop has no such relationship at all.
-    #
-    # `widths` is `IntWidths` because the machine sizes the access to the cell —
-    # `ldaxrb`/`ldaxrh`, `ldrexb`/`ldrexh` and the 8/16-bit `lock` forms all
-    # exist. Cortex-M is the exception at the top of the range rather than the
-    # bottom: ARMv7-M has no `ldrexd`, so a 64-bit cell is refused by name there
-    # (`codegen_arm.emitAtomicInstrM`) — the column cannot say "every width but
-    # one on one target", and a per-target width set would be a second place for
-    # the same fact to be wrong. Note that `W`
-    # usually stays unbound at the declaration: these are generic over the cell
-    # type, so the width is the instantiation's and the back end reads it off the
-    # pointee at the call site. See `matchPat`.
-
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 2, # AtomicLoad
-                 params: AtomLoad, roles: AllIn, ret: ptValW,
-                 widths: IntWidths, tie: -1, effects: AtomRead, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicStore
-                 params: AtomRmw, roles: AllIn, ret: ptVoid,
-                 widths: IntWidths, tie: -1, effects: AtomWrite, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicExchange
-                 params: AtomRmw, roles: AllIn, ret: ptValW,
-                 widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    # The result is the success flag, not the cell's type — so `ptBool`, and the
-    # observed value leaves through the `expected` pointer instead.
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 6, # AtomicCompareExchange
-                 params: AtomCas, roles: AllIn, ret: ptBool,
-                 widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    # The fetch-ops return the value before the update, the `*_fetch` forms the
-    # value after. Two rows rather than one plus a flag: the difference is which
-    # register the sequence ends up reading, which is the lowering's whole shape.
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicFetchAdd
-                 params: AtomRmw, roles: AllIn, ret: ptValW,
-                 widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicFetchSub
-                 params: AtomRmw, roles: AllIn, ret: ptValW,
-                 widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicFetchAnd
-                 params: AtomRmw, roles: AllIn, ret: ptValW,
-                 widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicFetchOr
-                 params: AtomRmw, roles: AllIn, ret: ptValW,
-                 widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicFetchXor
-                 params: AtomRmw, roles: AllIn, ret: ptValW,
-                 widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicAddFetch
-                 params: AtomRmw, roles: AllIn, ret: ptValW,
-                 widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicSubFetch
-                 params: AtomRmw, roles: AllIn, ret: ptValW,
-                 widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    # `targets: {}` — neither back end lowers the flag pair yet, and `targets` is
-    # exactly the column that says so: a call is then a compile error naming the
-    # target, never a silent fallback. The C back end does not consult `targets`
-    # (it has `__atomic_test_and_set`), so the rows are usable there today.
-    IntrinsicRow(cls: icPortable, targets: {}, arity: 2,              # AtomicTestAndSet
-                 params: AtomFlag, roles: AllIn, ret: ptBool,
-                 widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {}, arity: 2,              # AtomicClear
-                 params: AtomFlag, roles: AllIn, ret: ptVoid,
-                 widths: IntWidths, tie: -1, effects: AtomWrite, uses: {}, defs: {}),
-    # A fence has no operand but the order and no result at all: its entire content
-    # is `efBarrier`, which is what keeps it from being deleted for producing
-    # nothing — the same argument `cmp`'s `defs` makes for a flag-only instruction.
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 1, # AtomicThreadFence
-                 params: AtomFence, roles: AllIn, ret: ptVoid,
-                 widths: IntWidths, tie: -1, effects: {efBarrier}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 1, # AtomicSignalFence
-                 params: AtomFence, roles: AllIn, ret: ptVoid,
-                 widths: IntWidths, tie: -1, effects: {efBarrier}, uses: {}, defs: {}),
-
-    # ── the spin-wait hint ─────────────────────────────────────────────────
-    # No operands, no result, no flags: the whole content is `effects`, and it is
-    # `effects` that has to keep it alive. Not `efPure` — a pure hint is one CSE
-    # is entitled to fold two of into one and DCE is entitled to delete outright,
-    # and a deleted `pause` is not a slower program but a spin loop that
-    # hammers the bus. `efBarrier` is also the honest description of what the
-    # instruction is for: it stands inside a loop that re-reads a lock word, and
-    # hoisting that read above it would turn the loop into an infinite one.
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM}, arity: 0,  # CpuRelax
-                 params: NoOps, roles: AllIn, ret: ptVoid,
-                 widths: {}, tie: -1, effects: {efBarrier}, uses: {}, defs: {}),
-
     # ── 128-bit vectors: AdvSIMD (AArch64) and SSE2 (x86-64) ───────────────
     # All pinned: one machine instruction each on AArch64, named by its nifasm
     # tag. The loads/stores carry their memory effect so nothing reorders or
@@ -1355,16 +1225,6 @@ const
     IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # cselhs
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfCF}, defs: {}),
-    # ── block memory operations ──
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 2,  # zeroMemIns
-                 params: MemZero, roles: MemOut, ret: ptVoid,
-                 widths: {}, tie: -1, effects: {efWrites}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3,  # copyMemIns
-                 params: MemBin, roles: MemOut, ret: ptVoid,
-                 widths: {}, tie: -1, effects: {efReads, efWrites}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3,  # cmpMemIns
-                 params: MemBin, roles: AllIn, ret: ptInt32,
-                 widths: {}, tie: -1, effects: {efReads}, uses: {}, defs: {}),
     # ── floating point ──
     IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,   # Sqrt
                  params: FUn, roles: AllIn, ret: ptFloatW,
@@ -1554,10 +1414,56 @@ const
     # IN the cell is written once, by the entry stub, before any Nimony code runs.
     IntrinsicRow(cls: icPortable, targets: {X64}, arity: 0,       # EfiArgs
                  params: NoOps, roles: AllIn, ret: ptRawPtr,
-                 widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {})
+                 widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+
+    # ── pinned atomic fragments ────────────────────────────────────────────
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,          # ldaxr
+                 params: PtrUn, roles: AllIn, ret: ptValW,
+                 widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,          # stlxr
+                 params: ValPtr, roles: AllIn, ret: ptValW,
+                 widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,          # ldar
+                 params: PtrUn, roles: AllIn, ret: ptValW,
+                 widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,          # stlr
+                 params: ValPtr, roles: AllIn, ret: ptVoid,
+                 widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {ThumbM}, arity: 1,       # ldrex
+                 params: PtrUn, roles: AllIn, ret: ptValW,
+                 widths: {8'u8, 16'u8, 32'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {ThumbM}, arity: 2,       # strex
+                 params: ValPtr, roles: AllIn, ret: ptValW,
+                 widths: {8'u8, 16'u8, 32'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {Rv32}, arity: 1,         # lrw
+                 params: PtrUn, roles: AllIn, ret: ptValW,
+                 widths: {32'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {Rv32}, arity: 2,         # scw
+                 params: ValPtr, roles: AllIn, ret: ptAnyIntW,
+                 widths: {32'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,          # xadd
+                 params: ValPtr, roles: InoutFirst, ret: ptValW,
+                 widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: 0, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 3,          # cmpxchg
+                 params: CmpXchgShape, roles: [roInout, roIn, roIn, roIn, roIn, roIn],
+                 ret: ptVoid,
+                 widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {},
+                 uses: {}, defs: AllArith),
+    IntrinsicRow(cls: icPinned, targets: {A64, ThumbM, Rv32}, arity: 0,  # dmb
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,          # mfence
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,          # pause
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: {}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {A64, ThumbM, Rv32}, arity: 0,  # yield
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: {}, uses: {}, defs: {})
   ]
 
-const LastIntrinsicOp* = EfiArgsOp
+const LastIntrinsicOp* = YieldOp
   ## The final row. Spelled out rather than `high(IntrinsicOp)` because this file
   ## is also compiled by nimony (it bootstraps `nimsem`), which has no iteration
   ## over an enum *type* — hence the ordinal loop below too.
@@ -1571,6 +1477,29 @@ func intrinsicOpByName*(name: string; cls: IntrinsicClass): IntrinsicOp =
     let op = IntrinsicOp(i)
     if IntrinsicNames[op] == name and IntrinsicRows[op].cls == cls:
       return op
+
+func builtinWrapper*(name: string): string =
+  ## The Nim wrapper a GCC bit builtin name forwards to, or "".
+  ## The frontend tags `importc` decls with these names with the wrapper's
+  ## name, so hexer rewrites calls to the definition in
+  ## `system/countbits_impl` and no backend ever sees a C builtin name.
+  result = case name
+    of "__builtin_popcount": "bitPopcount32"
+    of "__builtin_popcountll": "bitPopcount64"
+    of "__builtin_clz": "bitClz32"
+    of "__builtin_clzll": "bitClz64"
+    of "__builtin_ctz": "bitCtz32"
+    of "__builtin_ctzll": "bitCtz64"
+    of "__builtin_bswap16": "bitBswap16"
+    of "__builtin_bswap32": "bitBswap32"
+    of "__builtin_bswap64": "bitBswap64"
+    else: ""
+
+func isBitBuiltinWrapper*(name: string): bool =
+  ## Is `name` one of the wrapper names `builtinWrapper` returns?
+  result = name in ["bitPopcount32", "bitPopcount64", "bitClz32", "bitClz64",
+                    "bitCtz32", "bitCtz64", "bitBswap16", "bitBswap32",
+                    "bitBswap64"]
 
 func isFlagRead*(r: IntrinsicRow): bool {.inline.} =
   ## A row whose value is a machine flag rather than a register: `bool` result,
@@ -1681,29 +1610,12 @@ func isNullaryVoid*(r: IntrinsicRow): bool {.inline.} =
   ## nothing".
   r.arity == 0 and r.isVoidResult
 
-func isAtomic*(op: IntrinsicOp): bool {.inline.} =
-  ## An atomic row. The back ends lower these as a self-contained instruction
-  ## sequence rather than a transliteration, so they branch on this once instead of
-  ## listing the opcodes at every site.
-  ord(op) >= ord(AtomicLoadOp) and ord(op) <= ord(AtomicSignalFenceOp)
-
 func hasInoutOperand*(r: IntrinsicRow): bool =
   ## A row the `d = ins(x)` spelling cannot express — it needs `ins(var d, x)`,
   ## which v1 rejects at the declaration rather than lowering half-way.
   result = false
   for i in 0 ..< r.arity:
     if r.roles[i] == roInout: return true
-
-func isMemOp*(op: IntrinsicOp): bool {.inline.} =
-  ## `zeroMemIns`/`copyMemIns`/`cmpMemIns`. Their operands are locations
-  ## (`ptLoc`) and the byte count is optional (`ptOptSize`); the C back end
-  ## spells them `__builtin_memset(&d, 0, n)` & co.
-  ord(op) >= ord(ZeroMemOp) and ord(op) <= ord(CmpMemOp)
-
-func memLocOperands*(op: IntrinsicOp): int {.inline.} =
-  ## How many leading operands of a block-memory row are locations: the size, if
-  ## any, follows them.
-  if op == ZeroMemOp: 1 else: 2
 
 func isFloatUnary*(op: IntrinsicOp): bool {.inline.} =
   ## A float-to-float row of one operand in the operand's own format: `Sqrt`

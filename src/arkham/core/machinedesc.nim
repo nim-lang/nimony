@@ -272,26 +272,6 @@ type
                                      ## dedicated r8 on Cortex-M, where nifasm has
                                      ## already claimed r12. Always the last entry
                                      ## of `bridgeRegs`.
-    atomicScratch*: array[3, Reg]    ## the three registers an LL/SC atomic sequence
-                                     ## claims for itself — `old`, `new`/`expected`
-                                     ## and the store STATUS — for the whole
-                                     ## `ldaxr`/`stlxr` retry loop.
-                                     ##
-                                     ## Its OWN reservation, not `bridgeRegs[0..2]`,
-                                     ## which is what it used to read. Those are two
-                                     ## unrelated claims that merely coincided while
-                                     ## every RISC target reserved exactly three
-                                     ## bridges: the moment one spent its third, the
-                                     ## atomic lowering indexed off the end of a
-                                     ## two-element seq. This is the rule design.md
-                                     ## states after the `cmpxchg`/rax bug — a
-                                     ## register an emitter CLAIMS must be excluded
-                                     ## where the claim is made, never inferred from
-                                     ## a pool it happens to sit in.
-                                     ##
-                                     ## `NoReg`s mean the target reserves no triple
-                                     ## and therefore has no LL/SC lowering;
-                                     ## `emitAtomicInstr` refuses by name.
     bridgeRegs*: seq[Reg]            ## every GPR withheld from all allocation
                                      ## pools so the emitter can ALWAYS draw a
                                      ## transient — a folded memory operand a
@@ -787,22 +767,3 @@ proc checkMachine*(md: MachineDesc) =
       assert r notin seen,
         "machine " & md.targetName & " allocates " & $r & ", which it also " &
         "reserves as an emitter bridge"
-  # The atomic triple, if the target claims one, is subject to the same rule: an
-  # LL/SC loop holds all three across instructions no allocator knows about.
-  if md.atomicScratch[0] != NoReg:
-    var atom: set[Reg] = {}
-    for r in md.atomicScratch:
-      assert r != NoReg,
-        "machine " & md.targetName & " reserves a PARTIAL atomic scratch triple; " &
-        "an LL/SC loop needs old, new and status together, or none at all"
-      assert r notin atom,
-        "machine " & md.targetName & " names the same register twice in " &
-        "`atomicScratch`, so its `ldaxr`/`stlxr` loop would use one register for " &
-        "two of old/new/status"
-      atom.incl r
-    for pool in [md.intArgRegs, md.intTempRegs, md.intLocalTempRegs,
-                 md.intCalleeSaved]:
-      for r in pool:
-        assert r notin atom,
-          "machine " & md.targetName & " allocates " & $r & ", which its atomic " &
-          "sequences claim for the whole retry loop"

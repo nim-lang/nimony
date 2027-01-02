@@ -31,9 +31,6 @@ export VecMode                                # the driver flag's type, for shog
 import vmrewriter                              # the DFA rewrite engine (arith.rewrite.nif)
 import tailcalls                              # runTailCalls (the tail-call encoding)
 import coldguards                             # runColdGuards (guard arms to the body's end)
-import memidioms                              # runMemIdioms (zero-fill loops -> zeroMemIns)
-import ".." / ".." / "lib" / intrinsics       # IntrinsicOp (Stats.memOps)
-export MemOpts                                # the driver flags' type, for shoggoth.nim
 import ".." / nifmodules                      # MainModule + load (type context for aliasing)
 import ".." / typenav                         # registerParams / scopes
 
@@ -46,7 +43,6 @@ type
     ## What the passes may assume about the machine the module is built for.
     ## `shoggoth opt` fills it from its command line (`--cpu:`, `--vectorize`, ...).
     vecMode*: VecMode         ## the loop vectorizer's rows (128- or 256-bit), or `vecOff`
-    mem*: MemOpts             ## which memory idioms the back end lowers
     scaledIndex*: bool        ## `base + index*size` is one addressing mode, so
                               ## `a[i]` costs no more than `p[]` (see
                               ## `induction_variables`)
@@ -70,8 +66,7 @@ let disabledPasses = block:
   ## one pass; it stays, spelled `vectorize` here as well.
   ##
   ## Names: imi, rewrite, ctorproj, scalarize, copyprop, unswitch, indvars, cse,
-  ## memidioms (both stages), memloops (only the loop idioms before the
-  ## inliner), vectorize, sinkret, tailcall, coldguards.
+  ## coldguards.
   var res = initHashSet[string]()
   for part in getEnv("SHOGGOTH_DISABLE").split(','):
     let name = part.strip()
@@ -87,7 +82,6 @@ type
     procs*, bodies*, intermodChanged*: int
     checksRemoved*: int
     vectorized*: int
-    memOps*: set[IntrinsicOp]                 ## the mem rows memidioms emitted
 
 func extractModuleSuffix(filename: string): string =
   ## Pure copy of `nifreader.extractModuleSuffix` (basename up to the first
@@ -177,7 +171,7 @@ proc cleanupFixpoint(buf: var TokenBuf; f: var Fixpoint; st: var Stats;
 proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
                   summaries: ptr FunctionSummaryTable; m: ptr MainModule;
                   params: Cursor = default(Cursor); eng: Engine = nil;
-                  target = Target(mem: MemOpts(intrinsics: true));
+                  target = Target();
                   isVoid = false) =
   ## Per-body optimization pipeline. The nifcore passes plug in here as they
   ## are ported.
@@ -202,7 +196,7 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   # loop it leaves behind like any other loop. Vectorization and unswitching are
   # one pass because each decides what the other can do, see `runLoopOpts`.
   # It types the element width of a store such as `dst[i] = v` through
-  # typenav, so it vectorizes only with a type context, like `memidioms`.
+  # typenav, so it vectorizes only with a type context.
   var loops = LoopOpts(vecSuffix: "vec." & suffix, unswitch: passOn("unswitch"),
                        params: params,
                        vecMode: if passOn("vectorize"): target.vecMode else: vecOff)
@@ -227,16 +221,6 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   if passOn("indvars") and runInductionVariables(buf, m, target.scaledIndex, f.iv, target.intBits):
     mutated(f)
     cleanupFixpoint(buf, f, st, summaries, m, params, eng)
-  # `target.mem.mergeWordBytes` enables merging adjacent constant field
-  # stores, native back end only. The loop idioms ran before the inliner
-  # (`recognizeMemLoops`), so a fill or copy loop is a `zeroMemIns`/`copyMemIns`
-  # row by the time the vectorizer looks, not vector stores; what is left
-  # to do here is merging adjacent constant field stores, which wants the
-  # inlined, scalarized code.
-  if target.mem.mergeWordBytes > 0 and passOn("memidioms"):
-    var late = target.mem
-    late.intrinsics = false
-    discard runMemIdioms(buf, m, params, late, "mem." & suffix, st.memOps)
   # The tail-call encoding runs after everything.
   # `(ret (call …))` deliberately violates the Leng rule that calls are bound and
   # do not nest: it is a directive to the backend ("do the tail call"), not an
@@ -271,24 +255,11 @@ func isAssemblerProc(pragmas: Cursor): bool =
 
 type
   Stage = enum
-    stLoopIdioms   ## before the inliner: only the memory-loop idioms
-    stOptimize     ## after it: the whole per-body pipeline
-
-proc recognizeMemLoopsInBody(buf: var TokenBuf; suffix: string; st: var Stats;
-                             m: ptr MainModule; params: Cursor; target: Target) =
-  ## Zero-fill and copy loops become `zeroMemIns`/`copyMemIns` BEFORE the
-  ## inliner gets to the module. It runs first so that no later pass can hide a
-  ## loop from it: the induction-variable pass rewrites a counted loop into the
-  ## pointer walk the matcher does not know. The price is the loops that only
-  ## appear by inlining a callee, which stay loops; a fill or a copy is written
-  ## where the data lives, rarely in a helper small enough to be spliced.
-  var early = target.mem
-  early.mergeWordBytes = 0
-  discard runMemIdioms(buf, m, params, early, "mem." & suffix, st.memOps)
+    stOptimize     ## after the inliner: the whole per-body pipeline
 
 proc rebuildTree(dest: var TokenBuf; n: var Cursor; suffix: string; st: var Stats;
                  summaries: ptr FunctionSummaryTable; m: ptr MainModule;
-                 eng: Engine = nil; target = Target(mem: MemOpts(intrinsics: true));
+                 eng: Engine = nil; target = Target();
                  stage = stOptimize) =
   ## Copy the tree/token at `n` into `dest`, replacing each proc body with its
   ## optimized version. `dest` shares `n`'s pool+tags, so `addSubtree` is a
@@ -319,12 +290,8 @@ proc rebuildTree(dest: var TokenBuf; n: var Cursor; suffix: string; st: var Stat
           m[].registerParams(d.params)
         var body = createTokenBuf(64, dest.pool, dest.tags)
         body.addSubtree d.body
-        case stage
-        of stOptimize:
-          optimizeBody(body, suffix, st, summaries, m, d.params, eng, target,
-                       isVoid = d.returnType.kind == DotToken)
-        of stLoopIdioms:
-          recognizeMemLoopsInBody(body, suffix, st, m, d.params, target)
+        optimizeBody(body, suffix, st, summaries, m, d.params, eng, target,
+                     isVoid = d.returnType.kind == DotToken)
         if m != nil: m[].closeScope()
         var rb = body.beginRead()
         dest.addSubtree rb
@@ -346,7 +313,7 @@ proc rebuildTree(dest: var TokenBuf; n: var Cursor; suffix: string; st: var Stat
 
 proc optimizeModule*(src: var TokenBuf; suffix: string; st: var Stats;
                      m: ptr MainModule = nil; eng: Engine = nil;
-                     target = Target(mem: MemOpts(intrinsics: true))): TokenBuf =
+                     target = Target()): TokenBuf =
   ## Rebuild the single module-level root tree (`(stmts …)`), optimizing bodies.
   ## `m` is the module type context for the alias pass (nil ⇒ coarse aliasing);
   ## `eng` the structural rewrite engine (nil ⇒ the rewriter stage is skipped);
@@ -369,23 +336,9 @@ proc optimizeModule*(src: var TokenBuf; suffix: string; st: var Stats;
     if st.vectorized > 0:
       addVecIntrinsicDecls(result, "vec." & suffix,
                            wide = target.vecMode == vecAvx2)
-    if ZeroMemOp in st.memOps: addMemIntrinsicDecl(result, "mem." & suffix, ZeroMemOp)
-    if CopyMemOp in st.memOps: addMemIntrinsicDecl(result, "mem." & suffix, CopyMemOp)
     result.closeTag()
   else:
     rebuildTree(result, n, suffix, st, addr summaries, m, eng, target)
-
-proc recognizeMemLoops(src: var TokenBuf; suffix: string; st: var Stats;
-                       m: ptr MainModule; target: Target) =
-  ## `recognizeMemLoopsInBody` over every proc of the module. The intrinsic
-  ## declarations the rows need are added by `optimizeModule`, from `st.memOps`.
-  var dest = createTokenBuf(src.len + src.len div 32, src.pool, src.tags)
-  var summaries = collectFunctionSummaries(src)   # the stage reads `emit` only
-  var n = src.beginRead()
-  while n.hasMore:
-    rebuildTree(dest, n, suffix, st, addr summaries, m, nil, target, stLoopIdioms)
-  endRead n
-  src = ensureMove(dest)
 
 proc checkWellFormed(buf: var TokenBuf) =
   ## Drain every top-level tree to exhaustion; `skip` would crash on a
@@ -394,7 +347,7 @@ proc checkWellFormed(buf: var TokenBuf) =
   while n.hasMore: skip n
 
 proc processFile*(input, output: string; verify = false;
-                  target = Target(mem: MemOpts(intrinsics: true))): Stats =
+                  target = Target()): Stats =
   ## Optimize one NIFC file. Seeds the tag pool so `cursorTagId` aligns with the
   ## master NIFC tag ordinals (`stmtKind`/`takeProcDecl` rely on it).
   let suffix = extractModuleSuffix(input)
@@ -406,10 +359,6 @@ proc processFile*(input, output: string; verify = false;
   #    round trip was 9.7 % of the whole run.
   var src = parseModule(input)
   var typeCtx = load(input, src.pool, src.tags)
-  # 2. Memory-loop idioms, before anything can reshape the loops they match
-  #    (see `recognizeMemLoopsInBody`).
-  if target.mem.intrinsics and passOn("memidioms") and passOn("memloops"):
-    recognizeMemLoops(src, suffix, st, addr typeCtx, target)
   # 3. Whole-module inter-module inlining (via the bridge, which owns the
   #    nifpools surface the inliner is written against).
   if passOn("imi") and runImiOn(src, suffix, splitFile(input).dir):
@@ -430,8 +379,6 @@ proc processFile*(input, output: string; verify = false;
   if target.vecMode != vecOff:
     addVecIntrinsicDecls(intrinsicDecls, "vec." & suffix,
                          wide = target.vecMode == vecAvx2)
-  if ZeroMemOp in st.memOps: addMemIntrinsicDecl(intrinsicDecls, "mem." & suffix, ZeroMemOp)
-  if CopyMemOp in st.memOps: addMemIntrinsicDecl(intrinsicDecls, "mem." & suffix, CopyMemOp)
   var d = beginRead(intrinsicDecls)
   while d.hasMore:
     typeCtx.registerProcDecl(d)
@@ -458,14 +405,13 @@ when isMainModule:
     toString(o)
   proc testTypeCtx(b: TokenBuf; intrinsics: var TokenBuf; wide = false): MainModule =
     ## An empty type context in `b`'s pools that knows the vectorizer's
-    ## intrinsic rows and `copyMemIns`, as `processFile` registers them before optimizing.
+    ## intrinsic rows, as `processFile` registers them before optimizing.
     ## `intrinsics` holds those declarations and must outlive the result.
     result = MainModule(pool: b.pool, tags: b.tags,
                         builtinTypes: initTable[string, Cursor](),
                         current: TypeScope(locals: initTable[SymId, Cursor]()))
     intrinsics = createTokenBuf(256, b.pool, b.tags)
     addVecIntrinsicDecls(intrinsics, "vec.t", wide)
-    addMemIntrinsicDecl(intrinsics, "mem.t", CopyMemOp)
     var di = beginRead(intrinsics)
     while di.hasMore:
       result.registerProcDecl(di)
@@ -518,7 +464,7 @@ when isMainModule:
     var intrinsics: TokenBuf
     var m = testTypeCtx(b, intrinsics)
     optimizeBody(b, "t", st, nil, addr m, default(Cursor), eng,
-                 Target(vecMode: vecSse, mem: MemOpts(intrinsics: true)))
+                 Target(vecMode: vecSse))
     let got = toString(b)
     doAssert st.vectorized == 1, "loop not vectorized: " & got
   block vectorizer_typed_fills_and_ptr_stores:
@@ -555,8 +501,7 @@ when isMainModule:
     var intrinsics: TokenBuf
     var m = testTypeCtx(b, intrinsics)
     var optimized = optimizeModule(b, "t", st, addr m, nil,
-                                   Target(vecMode: vecSse,
-                                          mem: MemOpts(intrinsics: true)))
+                                   Target(vecMode: vecSse))
     doAssert st.vectorized == 2,
       "expected both loops vectorized, got " & $st.vectorized & ": " &
       toString(optimized)
@@ -574,7 +519,7 @@ when isMainModule:
       var intrinsics = default(TokenBuf)
       var m = testTypeCtx(b, intrinsics)
       var optimized = optimizeModule(b, "t", st, addr m, nil,
-                                     Target(vecMode: mode, mem: MemOpts(intrinsics: true)))
+                                     Target(vecMode: mode))
       got = toString(optimized)
       result = st.vectorized == 1
     const loops = [
@@ -612,7 +557,7 @@ when isMainModule:
       var intrinsics = default(TokenBuf)
       var m = testTypeCtx(b, intrinsics)
       var optimized = optimizeModule(b, "t", st, addr m, nil,
-                                     Target(vecMode: vecNeon, mem: MemOpts(intrinsics: true)))
+                                     Target(vecMode: vecNeon))
       got = toString(optimized)
       result = st.vectorized == 1
     var got = ""
@@ -620,31 +565,4 @@ when isMainModule:
       "raw memory given its type must vectorize: " & got
     doAssert not vectorizedWith("(cast (aptr (u 8)) (add (u 64) (cast (u 64) r.0) 1))", got),
       "a store through address arithmetic must not assume `g` untouched: " & got
-  block no_vector_loop_beside_a_mem_copy:
-    # The loop a `copyMemIns` leaves runs only for ranges that overlap, a vector
-    # loop only for ranges that do not. A copy with an offset gets no
-    # `copyMemIns`, so its vector loop stays.
-    proc optimized(typ, dst: string; mode: VecMode; st: var Stats): string =
-      var b = parseFromBuffer(
-        ("(stmts (proc :f.0 (params (param :r.0 . (ptr T)) (param :a.0 . (ptr T)) " &
-         "(param :o.0 . (i 64)) (param :n.0 . (i 64))) . . (stmts (var :i.0 . (i 64) 0) " &
-         "(ite (lt i.0 n.0) (stmts (loop (stmts (asgn " & dst & " (pat a.0 i.0)) " &
-         "(asgn i.0 (add (i 64) i.0 1)) (continue (lt i.0 n.0))))) .))))"
-        ).replace("T", typ), "t", 500, sharedTags = createLengTagPool())
-      var intrinsics = default(TokenBuf)
-      var m = testTypeCtx(b, intrinsics, wide = mode == vecAvx2)
-      let target = Target(vecMode: mode, mem: MemOpts(intrinsics: true))
-      recognizeMemLoops(b, "t", st, addr m, target)
-      var res = optimizeModule(b, "t", st, addr m, nil, target)
-      result = toString(res)
-    for typ in ["(f 32)", "(f 64)", "(i 8)", "(i 32)", "(i 64)"]:
-      for mode in [vecSse, vecNeon, vecAvx2]:
-        var st = Stats()
-        var got = optimized(typ, "(pat r.0 i.0)", mode, st)
-        doAssert "(instr copyMemIns." in got and "(loop" in got and st.vectorized == 0,
-          "copy " & typ & " " & $mode & ": " & got
-        st = Stats()
-        got = optimized(typ, "(pat r.0 (add (i 64) o.0 i.0))", mode, st)
-        doAssert "(instr copyMemIns." notin got and st.vectorized == 1,
-          "offset copy " & typ & " " & $mode & ": " & got
   echo "optdriver self-tests passed"

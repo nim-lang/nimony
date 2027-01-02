@@ -29,9 +29,9 @@ runnableExamples:
 
 {.feature: "staticContracts".}
 
-func bswap16(x: uint16): uint16 {.intrinsic: "Bswap".}
-func bswap32(x: uint32): uint32 {.intrinsic: "Bswap".}
-func bswap64(x: uint64): uint64 {.intrinsic: "Bswap".}
+func bswap16(x: uint16): uint16 {.inline.} = bitBswap16(x)
+func bswap32(x: uint32): uint32 {.inline.} = bitBswap32(x)
+func bswap64(x: uint64): uint64 {.inline.} = bitBswap64(x)
 
 func swapEndian64*(outp, inp: pointer) {.inline.} =
   ## Copies `inp` to `outp`, reversing the byte order.

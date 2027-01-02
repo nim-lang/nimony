@@ -18,31 +18,67 @@ type
 template toMem(order: MemoryOrder): cint =
   cint(ord(order))
 
-proc builtinLoadN[T](p: ptr T; mem: cint): T {.intrinsic: "AtomicLoad".}
-proc builtinStoreN[T](p: ptr T; val: T; mem: cint) {.intrinsic: "AtomicStore".}
-proc builtinExchangeN[T](p: ptr T; val: T; mem: cint): T {.intrinsic: "AtomicExchange".}
-proc builtinCompareExchangeN[T](p: ptr T; expected: ptr T; desired: T;
-  weak: bool; succ, fail: cint): bool {.intrinsic: "AtomicCompareExchange".}
+# The operations themselves are defined once, in
+# `system/atomintrin` (the same layer the allocator and ARC use);
+# this module adapts them to `MemoryOrder` and adds the fetch*
+# spellings and the flag pair on top.
 
-proc builtinFetchAdd[T](p: ptr T; val: T; mem: cint): T {.intrinsic: "AtomicFetchAdd".}
-proc builtinFetchSub[T](p: ptr T; val: T; mem: cint): T {.intrinsic: "AtomicFetchSub".}
-proc builtinFetchAnd[T](p: ptr T; val: T; mem: cint): T {.intrinsic: "AtomicFetchAnd".}
-proc builtinFetchOr[T](p: ptr T; val: T; mem: cint): T {.intrinsic: "AtomicFetchOr".}
-proc builtinFetchXor[T](p: ptr T; val: T; mem: cint): T {.intrinsic: "AtomicFetchXor".}
+proc builtinLoadN[T: Trivial](p: ptr T; mem: cint): T {.inline.} =
+  atomicLoadN(p, cast[AtomMemModel](mem))
+proc builtinStoreN[T: Trivial](p: ptr T; val: T; mem: cint) {.inline.} =
+  atomicStoreN(p, val, cast[AtomMemModel](mem))
+proc builtinExchangeN[T: Trivial](p: ptr T; val: T; mem: cint): T {.inline.} =
+  atomicExchangeN(p, val, cast[AtomMemModel](mem))
+proc builtinCompareExchangeN[T: Trivial](p: ptr T; expected: ptr T; desired: T;
+    weak: bool; succ, fail: cint): bool {.inline.} =
+  atomicCompareExchangeN(p, expected, desired, weak,
+    cast[AtomMemModel](succ), cast[AtomMemModel](fail))
+proc builtinFetchAdd[T: SomeInteger](p: ptr T; val: T; mem: cint): T {.inline.} =
+  atomicFetchAddN(p, val, cast[AtomMemModel](mem))
+proc builtinFetchSub[T: SomeInteger](p: ptr T; val: T; mem: cint): T {.inline.} =
+  atomicFetchSubN(p, val, cast[AtomMemModel](mem))
+proc builtinFetchAnd[T: SomeInteger](p: ptr T; val: T; mem: cint): T {.inline.} =
+  var expected = atomicLoadN(p, cast[AtomMemModel](mem))
+  while true:
+    let desired = cast[T](cast[uint64](expected) and cast[uint64](val))
+    if atomicCompareExchangeN(p, addr expected, desired, false,
+        cast[AtomMemModel](mem), cast[AtomMemModel](mem)):
+      return expected
+proc builtinFetchOr[T: SomeInteger](p: ptr T; val: T; mem: cint): T {.inline.} =
+  var expected = atomicLoadN(p, cast[AtomMemModel](mem))
+  while true:
+    let desired = cast[T](cast[uint64](expected) or cast[uint64](val))
+    if atomicCompareExchangeN(p, addr expected, desired, false,
+        cast[AtomMemModel](mem), cast[AtomMemModel](mem)):
+      return expected
+proc builtinFetchXor[T: SomeInteger](p: ptr T; val: T; mem: cint): T {.inline.} =
+  var expected = atomicLoadN(p, cast[AtomMemModel](mem))
+  while true:
+    let desired = cast[T](cast[uint64](expected) xor cast[uint64](val))
+    if atomicCompareExchangeN(p, addr expected, desired, false,
+        cast[AtomMemModel](mem), cast[AtomMemModel](mem)):
+      return expected
 
-# The flag pair takes a bare `pointer`: a flag is a byte with no pointee type to
-# read a width from. No native back end lowers them yet — the rows' `targets` is
-# empty, so a native build reports that at the call site instead of guessing.
-proc builtinTestAndSet(p: pointer; mem: cint): bool {.intrinsic: "AtomicTestAndSet".}
-proc builtinClear(p: pointer; mem: cint) {.intrinsic: "AtomicClear".}
+proc builtinTestAndSet(p: pointer; mem: cint): bool {.inline.} =
+  var expected = 0'u8
+  discard atomicCompareExchangeN(cast[ptr uint8](p), addr expected, 1'u8, false,
+    cast[AtomMemModel](mem), cast[AtomMemModel](mem))
+  result = expected != 0'u8
+proc builtinClear(p: pointer; mem: cint) {.inline.} =
+  var expected = cast[ptr uint8](p)[]
+  while not atomicCompareExchangeN(cast[ptr uint8](p), addr expected, 0'u8, false,
+      cast[AtomMemModel](mem), cast[AtomMemModel](mem)):
+    discard
 
-proc builtinThreadFence(mem: cint) {.intrinsic: "AtomicThreadFence".}
-proc builtinSignalFence(mem: cint) {.intrinsic: "AtomicSignalFence".}
+proc builtinThreadFence(mem: cint) {.inline.} =
+  atomicThreadFenceN(cast[AtomMemModel](mem))
+proc builtinSignalFence(mem: cint) {.inline.} =
+  discard mem
+  # A compiler barrier only; neither back end hoists memory accesses
+  # across it to begin with.
 
-# The spin-wait hint. A row rather than `{.emit.}` for the reason the atomics are
-# rows: `emit` is a C-backend feature, so a native build had nothing to lower and
-# `cpuRelax` was the one thing in this module `nimony n` could not compile at all.
-proc builtinCpuRelax() {.intrinsic: "CpuRelax".}
+proc builtinCpuRelax() {.inline.} =
+  atomicSpinHint()
 
 # Access operations
 

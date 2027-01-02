@@ -206,7 +206,6 @@ let
     indirectResultReg: IndirectResultReg,
     produceBridge: ProduceBridge,
     bridgeRegs: @BridgeRegs,
-    atomicScratch: [R10, R11, ProduceBridge],
     floatBridgeReg: F31,                   # `machine.FloatBridgeReg`; s31 here
     memIntrinScratch: [R3, R4, R5],
     caps: {SubwordExtend, Freestanding, AllFlagBranches, BitScanOps},

@@ -525,14 +525,6 @@ proc asmVoidInstr(g: var CodeGen; c: Cursor; op: IntrinsicOp) =
       lengError imm, "`bkpt` takes an 8-bit immediate (0..255); " & $v &
                 " does not fit the instruction", g.asmInfo
     g.ab.tree BkptM: g.ab.intLit v
-  elif op.isAtomic:
-    # A fence lands here — void, and its one operand is a memory-order knob the
-    # back ends do not evaluate. Every atomic is an instruction SEQUENCE (an
-    # LL/SC retry loop on Arm), and a mode whose contract is one instruction per
-    # statement cannot honestly emit one.
-    lengError c, "`" & IntrinsicNames[op] & "` is an instruction SEQUENCE, not " &
-              "an instruction; an `.assembler` body emits exactly what it says",
-              g.asmInfo
   else:
     lengError c, "`" & IntrinsicNames[op] & "` has no Arm lowering as a statement",
               g.asmInfo
@@ -767,7 +759,7 @@ proc asmInstr*(g: var CodeGen; destC: Cursor; dst: Reg; c: Cursor) =
   # nothing else, so a row asking for 64 there is refused by nifasm's width check
   # rather than encoded as something narrower.
   let bits = if tgt.argBits in [8, 16, 32]: 32 else: 64
-  if tgt.op in {ClzPinnedOp, ClzOp, RbitOp, CtzOp, RevOp, BswapOp} and
+  if tgt.op in {ClzPinnedOp, RbitOp, CtzPinnedOp, CpopOp, RevOp} and
      BitScanOps notin g.md.caps:
     # Refused BY NAME rather than lowered. There is a software sequence for each
     # of these, but this is `{.assembler.}` — the mode whose whole contract is
@@ -778,25 +770,63 @@ proc asmInstr*(g: var CodeGen; destC: Cursor; dst: Reg; c: Cursor) =
               g.md.targetName & ", and `.assembler` will not expand one row into " &
               "a sequence; use it outside an `{.assembler.}` proc", g.asmInfo
   case tgt.op
-  of ClzPinnedOp, ClzOp:
-    if g.md.arch == Rv32 and bits == 64:
-      lengError c, "`clz` on RV32 is 32-bit only; guard the call with a " &
-                "`when`", g.asmInfo
+  of ClzPinnedOp:
+    if g.md.arch in {Rv32, ThumbM} and bits == 64:
+      lengError c, "`clz` on " & g.md.targetName &
+                " is 32-bit only; guard the call with a `when`", g.asmInfo
     g.ab.tree ClzA64: (g.emReg dst; g.emReg src; g.ab.intLit bits)
   of RbitOp:
     g.ab.tree RbitA64: (g.emReg dst; g.emReg src; g.ab.intLit bits)
-  of CtzOp:
-    # Two instructions for one row, and the one place this mode emits more than
-    # one: Arm has no count-trailing-zeros, `rbit` + `clz` IS it, and both write
-    # the destination the user named. Nothing is materialised and no register the
-    # body did not declare is touched, which is the property that matters.
-    g.ab.tree RbitA64: (g.emReg dst; g.emReg src; g.ab.intLit bits)
-    g.ab.tree ClzA64: (g.emReg dst; g.emReg dst; g.ab.intLit bits)
-  of RevOp, BswapOp:
-    if g.md.arch == Rv32:
+  of CtzPinnedOp:
+    g.ab.tree CtzRv: (g.emReg dst; g.emReg src)
+  of CpopOp:
+    g.ab.tree CpopRv: (g.emReg dst; g.emReg src)
+  of LdaxrOp:
+    g.ab.tree LdaxrA64:
+      g.emReg dst
+      g.emReg g.asmRegOf(argCurs[0])
+      if bits != 64: g.ab.intLit bits
+  of LdarOp:
+    g.ab.tree LdarA64:
+      g.emReg dst
+      g.emReg g.asmRegOf(argCurs[0])
+      if bits != 64: g.ab.intLit bits
+  of LdrexOp:
+    g.ab.tree LdrexM:
+      g.emReg dst
+      g.emReg g.asmRegOf(argCurs[0])
+      g.ab.intLit bits
+  of LrwOp:
+    g.ab.tree LrwRv:
+      g.emReg dst
+      g.emReg g.asmRegOf(argCurs[0])
+  of StlxrOp:
+    g.ab.tree StlxrA64:
+      g.emReg dst
+      g.emReg g.asmRegOf(argCurs[0])
+      g.emReg g.asmRegOf(argCurs[1])
+      if bits != 64: g.ab.intLit bits
+  of StrexOp:
+    g.ab.tree StrexM:
+      g.emReg dst
+      g.emReg g.asmRegOf(argCurs[0])
+      g.emReg g.asmRegOf(argCurs[1])
+      g.ab.intLit bits
+  of ScwOp:
+    g.ab.tree ScwRv:
+      g.emReg dst
+      g.emReg g.asmRegOf(argCurs[0])
+      g.emReg g.asmRegOf(argCurs[1])
+  of StlrOp:
+    g.ab.tree StlrA64:
+      g.emReg g.asmRegOf(argCurs[0])
+      g.emReg g.asmRegOf(argCurs[1])
+      if bits != 64: g.ab.intLit bits
+  of RevOp:
+    if g.md.arch in {Rv32, ThumbM}:
       if bits == 64:
-        lengError c, "`rev` on RV32 is 32-bit only; guard the call with a " &
-                  "`when`", g.asmInfo
+        lengError c, "`rev` on " & g.md.targetName &
+                  " is 32-bit only; guard the call with a `when`", g.asmInfo
       g.ab.tree RevRv: (g.emReg dst; g.emReg src; g.ab.intLit 32)
       if tgt.argBits == 16:
         g.binImm(LsrA64, dst, 16)
@@ -1007,8 +1037,10 @@ proc asmStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
                   g.md.targetName & " lowering; an " &
                   "`.assembler` proc has no fallback path", g.asmInfo
       case op
-      of CpuRelaxOp:
+      of YieldOp:
         g.ab.keyword YieldA64      # one spelling, hence one interned tag
+      of DmbOp:
+        g.ab.keyword DmbA64
       of SemihostOp:
         # RISC-V semihosting: nifasm emits the whole `slli x0,x0,0x1f` / `ebreak`
         # / `srai x0,x0,7` triple from this one keyword. The outer two are

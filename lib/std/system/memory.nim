@@ -17,11 +17,6 @@
 ## `-d:nimMaxHeap=N` caps the heap at N megabytes and `-d:nimHardenOutOfMem`
 ## makes that cap recoverable; both live in the ported allocator, see below.
 
-# --- C memory intrinsics (needed by the allocator, hence defined first) ----
-func c_memcpy(dest, src: pointer; size: csize_t) {.importc: "memcpy", header: "<string.h>".}
-func c_memcmp(a, b: pointer; size: csize_t): cint {.importc: "memcmp", header: "<string.h>".}
-func c_memset(dest: pointer; val: cint; size: csize_t) {.importc: "memset", header: "<string.h>".}
-
 # --- block memory operations on locations -----------------------------------
 # Unlike `copyMem`/`zeroMem`/`cmpMem` these take no pointers: the operand is the
 # variable (or field, or element) itself, and the byte count defaults to the
@@ -33,24 +28,89 @@ func c_memset(dest: pointer; val: cint; size: csize_t) {.importc: "memset", head
 # (an array span); the regions of a copy must not overlap. Only a `size` that is
 # not a literal runs a loop.
 
-func zeroMemIns*[T](dest: var T) {.intrinsic: "zeroMemIns".}
+# The block operations are plain Nim loops over the locations' bytes:
+# the definitions live here, once, and every backend lowers the loops
+# (the C compiler folds them to memset/memcpy calls of its own; the
+# native back end emits the stores). Word-at-a-time fast paths can grow
+# in these bodies without any caller changing.
+func zeroMemIns*[T](dest: var T) =
   ## Sets every byte of `dest` to zero. Runs no destructor: like `zeroMem`, it is
   ## for plain data.
-func zeroMemIns*[T](dest: var T; size: int) {.intrinsic: "zeroMemIns".}
-  ## Sets `size` bytes starting at `dest` to zero.
-func copyMemIns*[T](dest: var T; src: T) {.intrinsic: "copyMemIns".}
+  when T is SomeNumber or T is bool or T is enum or T is ptr or T is pointer:
+    dest = cast[T](0)
+  else:
+    {.cast(noSideEffect).}:
+      let p = cast[ptr UncheckedArray[byte]](addr dest)
+      for i in 0 ..< sizeof(T):
+        p[i] = 0
+func zeroMemIns*[T](dest: var T; size: int) {.noinline.} =
+  ## Sets `size` bytes starting at `dest` to zero. Outlined like
+  ## `copyMemIns`: the inlined form unswitches into per-callsite loop
+  ## copies, which is static bloat at every zeroing site.
+  {.cast(noSideEffect).}:
+    let p = cast[ptr UncheckedArray[byte]](addr dest)
+    var i = 0
+    if (cast[uint](p) and 7'u) == 0:
+      let pw = cast[ptr UncheckedArray[uint64]](p)
+      while i + 8 <= size:
+        pw[i shr 3] = 0
+        i += 8
+    while i < size:
+      p[i] = 0
+      inc i
+func copyMemIns*[T](dest: var T; src: T) =
   ## Copies the bytes of `src` to `dest`. Runs no hook: for plain data.
-func copyMemIns*[T](dest: var T; src: T; size: int) {.intrinsic: "copyMemIns".}
+  var s = src
+  copyMemIns(dest, s, sizeof(T))
+func copyMemIns*[T](dest: var T; src: var T; size: int) =
   ## Copies `size` bytes starting at `src` to `dest`. The regions must not overlap.
-func cmpMemIns*[T](a, b: T): int32 {.intrinsic: "cmpMemIns".}
+  ## `src` is a location, not a value: with a byte `T` the caller passes the
+  ## first source byte as an lvalue and this reads `size` bytes from there.
+  {.cast(noSideEffect).}:
+    let d = cast[ptr UncheckedArray[byte]](addr dest)
+    let s = cast[ptr UncheckedArray[byte]](addr src)
+    var i = 0
+    if (cast[uint](d) and 7'u) == 0 and (cast[uint](s) and 7'u) == 0:
+      let dw = cast[ptr UncheckedArray[uint64]](d)
+      let sw = cast[ptr UncheckedArray[uint64]](s)
+      while i + 8 <= size:
+        dw[i shr 3] = sw[i shr 3]
+        i += 8
+    while i < size:
+      d[i] = s[i]
+      inc i
+func cmpMemIns*[T](a, b: T): int32 =
   ## Compares the bytes of `a` and `b` in memory order; the sign of the result
   ## is that of `memcmp`'s (its magnitude is unspecified).
-func cmpMemIns*[T](a, b: T; size: int): int32 {.intrinsic: "cmpMemIns".}
-  ## Compares `size` bytes starting at `a` and `b`.
+  var va = a
+  var vb = b
+  cmpMemIns(va, vb, sizeof(T))
+func cmpMemIns*[T](a: var T; b: var T; size: int): int32 =
+  ## Compares `size` bytes starting at `a` and `b` (both locations, as in
+  ## `copyMemIns`).
+  let pa = cast[ptr UncheckedArray[byte]](addr a)
+  let pb = cast[ptr UncheckedArray[byte]](addr b)
+  result = 0
+  var i = 0
+  if (cast[uint](pa) and 7'u) == 0 and (cast[uint](pb) and 7'u) == 0:
+    let paw = cast[ptr UncheckedArray[uint64]](pa)
+    let pbw = cast[ptr UncheckedArray[uint64]](pb)
+    while i + 8 <= size:
+      if paw[i shr 3] != pbw[i shr 3]:
+        # First differing byte in memory order decides.
+        for j in 0 ..< 8:
+          if pa[i + j] != pb[i + j]:
+            return (if pa[i + j] < pb[i + j]: -1'i32 else: 1'i32)
+      i += 8
+  while i < size:
+    if pa[i] != pb[i]:
+      return (if pa[i] < pb[i]: -1'i32 else: 1'i32)
+    inc i
 
 func copyMem*(dest, src: pointer; size: int) {.inline.} =
   ## Copies `size` bytes from `src` to `dest`. The regions must not overlap.
-  c_memcpy(dest, src, csize_t size)
+  {.cast(noSideEffect).}:
+    copyMemIns(cast[ptr byte](dest)[], cast[ptr byte](src)[], size)
 
 func moveMem*(dest, src: pointer; size: int) =
   ## Copies `size` bytes from `src` to `dest`, correctly handling the case
@@ -64,42 +124,45 @@ func moveMem*(dest, src: pointer; size: int) =
   ## the chunks are still processed in the direction that does not clobber bytes
   ## that later chunks still have to read (front-to-back when `dest` is below
   ## `src`, back-to-front otherwise).
-  if size <= 0 or dest == src: return
-  let d = cast[uint](dest)
-  let s = cast[uint](src)
-  if d + uint(size) <= s or s + uint(size) <= d:
-    # regions are disjoint: a single memcpy is safe and fast
-    c_memcpy(dest, src, csize_t size)
-  else:
-    const ChunkSize = 256
-    var tmp {.noinit.}: array[ChunkSize, byte]
-    let dp = cast[ptr UncheckedArray[byte]](dest)
-    let sp = cast[ptr UncheckedArray[byte]](src)
-    if d < s:
-      # dest below src: each chunk's dest write stays below the next chunk's
-      # src read, so go front-to-back.
-      var off = 0
-      while off < size:
-        let c = min(ChunkSize, size - off)
-        c_memcpy(addr tmp[0], addr sp[off], csize_t c)
-        c_memcpy(addr dp[off], addr tmp[0], csize_t c)
-        inc off, c
+  {.cast(noSideEffect).}:
+    if size <= 0 or dest == src: return
+    let d = cast[uint](dest)
+    let s = cast[uint](src)
+    if d + uint(size) <= s or s + uint(size) <= d:
+      # regions are disjoint: a single memcpy is safe and fast
+      copyMemIns(cast[ptr byte](dest)[], cast[ptr byte](src)[], size)
     else:
-      # dest above src: go back-to-front.
-      var off = size
-      while off > 0:
-        let c = min(ChunkSize, off)
-        off -= c
-        c_memcpy(addr tmp[0], addr sp[off], csize_t c)
-        c_memcpy(addr dp[off], addr tmp[0], csize_t c)
+      const ChunkSize = 256
+      var tmp {.noinit.}: array[ChunkSize, byte]
+      let dp = cast[ptr UncheckedArray[byte]](dest)
+      let sp = cast[ptr UncheckedArray[byte]](src)
+      if d < s:
+        # dest below src: each chunk's dest write stays below the next chunk's
+        # src read, so go front-to-back.
+        var off = 0
+        while off < size:
+          let c = min(ChunkSize, size - off)
+          copyMemIns(tmp[0], sp[off], c)
+          copyMemIns(dp[off], tmp[0], c)
+          inc off, c
+      else:
+        # dest above src: go back-to-front.
+        var off = size
+        while off > 0:
+          let c = min(ChunkSize, off)
+          off -= c
+          copyMemIns(tmp[0], sp[off], c)
+          copyMemIns(dp[off], tmp[0], c)
 
 func cmpMem*(a, b: pointer; size: int): int {.inline.} =
   ## Lexicographically compares `size` bytes at `a` and `b`.
-  result = c_memcmp(a, b, csize_t size)
+  {.cast(noSideEffect).}:
+    result = cmpMemIns(cast[ptr byte](a)[], cast[ptr byte](b)[], size)
 
 func zeroMem*(dest: pointer; size: int) {.inline.} =
   ## Sets `size` bytes at `dest` to zero.
-  c_memset(dest, 0, csize_t size)
+  {.cast(noSideEffect).}:
+    zeroMemIns(cast[ptr byte](dest)[], size)
 
 # The `-d:nimMaxHeap=N` heap cap and its recoverable companion
 # `-d:nimHardenOutOfMem` live in the ported allocator (`system/alloc.nim`), where

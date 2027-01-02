@@ -181,7 +181,7 @@ proc optimizeMain(args: seq[string]) =
   var outdir = ""
   var verify = false
   var stats = false
-  var target = Target(mem: MemOpts(intrinsics: true), intBits: sizeof(int) * 8)
+  var target = Target(intBits: sizeof(int) * 8)
   for a in args:
     if a.startsWith("--outdir:"): outdir = a["--outdir:".len .. ^1]
     elif a == "--verify": verify = true
@@ -198,20 +198,11 @@ proc optimizeMain(args: seq[string]) =
     elif a == "--vectorize": target.vecMode = vecNeon
     elif a == "--vectorize:sse": target.vecMode = vecSse
     elif a == "--vectorize:avx2": target.vecMode = vecAvx2
-    elif a == "--no-mem-intrinsics": target.mem.intrinsics = false   # a back end without the zeroMemIns/copyMemIns rows
-    elif a.startsWith("--merge-stores:"):
-      # adjacent constant field stores -> one wider store; the value is the
-      # target's word in bits. Little-endian and type-agnostic back ends only.
-      var bits = 0
-      for ch in a["--merge-stores:".len .. ^1]:
-        if ch in {'0'..'9'}: bits = bits * 10 + (ord(ch) - ord('0'))
-        else: quit "--merge-stores takes the word size in bits: " & a
-      target.mem.mergeWordBytes = bits div 8
     elif a.startsWith("-"): quit "unknown option: " & a
     else: positional.add a
 
   if positional.len == 0:
-    quit "usage: shoggoth opt [--outdir:DIR] [--verify] [--stats] [--cpu:NAME] [--no-mem-intrinsics] [--merge-stores:BITS] <input.nif> [<output.nif>]"
+    quit "usage: shoggoth opt [--outdir:DIR] [--verify] [--stats] [--cpu:NAME] <input.nif> [<output.nif>]"
 
   if outdir.len > 0:
     onRaiseQuit createDir(path(outdir))

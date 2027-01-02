@@ -1,9 +1,10 @@
-# The atomics are `{.intrinsic: "AtomicX".}` rows, not `importc`'d calls: the C
-# backend emits the same `__atomic_*` builtin it always did, and a native backend
-# emits the instruction sequence directly from the tag alone. Every row in
-# `lib/intrinsics` that `std/atomics` exposes is exercised here, on an integer
-# cell and on a pointer cell — a pointer is the case that distinguishes an atomic
-# from an ordinary bit-counting intrinsic, since the operand type is not a number.
+# The atomics are Nim definitions in `std/atomics` over pinned instruction
+# fragments (`system/atomintrin`): retry loops on LL/SC targets, `lock xadd`/
+# `lock cmpxchg` on x86-64, the C compiler's `__atomic_*` builtins on the C
+# backend. Every operation `std/atomics` exposes is exercised here, on an
+# integer cell and on a pointer cell — a pointer is the case that distinguishes
+# an atomic from an ordinary bit-counting intrinsic, since the operand type is
+# not a number.
 
 import std/[atomics, assertions]
 

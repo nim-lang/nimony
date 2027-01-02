@@ -173,15 +173,49 @@ proc instrParams(n: Cursor): Cursor =
         if hasPragma(r.pragmas, InstructionP) or hasPragma(r.pragmas, IntrinsicP):
           result = r.params
 
+func getCompilerProc(c: var EContext; name: string; isInline=false): string =
+  result = name & ".0." & SystemModuleSuffix
+
+proc builtinWrapperOf(n: Cursor): string =
+  ## The system wrapper a call forwards to when its callee is an
+  ## `importc "__builtin_*"` decl the frontend tagged with the wrapper's
+  ## name (`(intrinsic "bitPopcount64")`), or "" for an ordinary call or
+  ## instruction. The C names never reach a backend: the call becomes a
+  ## plain call to the Nim definition in `system/countbits_impl`.
+  result = ""
+  if not n.isTagLit: return
+  let callee = sub(n)
+  if callee.kind == Symbol:
+    let res = tryLoadSym(callee.symId)
+    if res.status == LacksNothing and res.decl.symKind.isRoutine:
+      let r = asRoutine(res.decl, SkipExclBody)
+      if not r.pragmas.isTagLit: return
+      var p = r.pragmas
+      p.loopInto:
+        if p.isTagLit and p.pragmaKind == IntrinsicP:
+          var a = p
+          a.into:
+            if a.hasMore and a.kind == StrLit:
+              let nm = pool.strings[a.strId]
+              if isBitBuiltinWrapper(nm):
+                result = nm
+            while a.hasMore: skip a
+        skip p
+
 proc trApplication(c: var EContext; dest: var TokenBuf; n: var Cursor) =
   ## `(call …)` / `(instr …)`. An instruction's `var` operand is the location,
   ## spelled `(haddr L)`; one that is a pointer already (a `var` parameter, a
   ## call that returns `var T`) stands for the location it points to.
+  let wrapper = builtinWrapperOf(n)
   var params = instrParams(n)
-  let isInstr = not cursorIsNil(params)
+  let isInstr = wrapper.len == 0 and not cursorIsNil(params)
   dest.addParLe((if isInstr: "instr" else: "call"), n.info)
   n.into:
-    trExpr c, dest, n # the callee
+    if wrapper.len > 0:
+      dest.addSymUse(pool.symId(getCompilerProc(c, wrapper)), n.info)
+      skip n
+    else:
+      trExpr c, dest, n # the callee
     if isInstr and params.substructureKind == ParamsU:
       params = sub(params)
     else:
@@ -1611,8 +1645,6 @@ func isSimpleLiteral(nb: var Cursor): bool =
         InternalFieldPairsX, FailedX, IsX, EnvpX, KvX, ToClosureX, PluginCallX, NoExpr:
       result = false
 
-func getCompilerProc(c: var EContext; name: string; isInline=false): string =
-  result = name & ".0." & SystemModuleSuffix
 
 proc trArrAt(c: var EContext; dest: var TokenBuf; n: var Cursor) =
   # The array-index bound check (and the zero-base `i - lo` adjustment) is

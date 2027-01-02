@@ -77,11 +77,16 @@ func trailingZeroBits*[T: BitInteger](x: T): int {.inline.} =
   ## `x` is `0`.
   if x == T(0): result = bitWidth(x)
   else:
-    var v = x
-    result = 0
-    while (v and T(1)) == T(0):
-      v = v shr 1
-      inc result
+    when sizeof(T) == 8:
+      result = bitCtz64(cast[uint64](x)).int
+    elif sizeof(T) == 4:
+      result = bitCtz32(cast[uint32](x)).int
+    else:
+      var v = x
+      result = 0
+      while (v and T(1)) == T(0):
+        v = v shr 1
+        inc result
 
 # --- leadingZeroBits ---
 
@@ -90,12 +95,17 @@ func leadingZeroBits*[T: BitInteger](x: T): int {.inline.} =
   ## bit width when `x` is `0`.
   if x == T(0): result = bitWidth(x)
   else:
-    let topBit = T(1) shl (bitWidth(x) - 1)
-    var v = x
-    result = 0
-    while (v and topBit) == T(0):
-      v = v shl 1
-      inc result
+    when sizeof(T) == 8:
+      result = bitClz64(cast[uint64](x)).int
+    elif sizeof(T) == 4:
+      result = bitClz32(cast[uint32](x)).int
+    else:
+      let topBit = T(1) shl (bitWidth(x) - 1)
+      var v = x
+      result = 0
+      while (v and topBit) == T(0):
+        v = v shl 1
+        inc result
 
 # --- bitand / bitor / bitxor / bitnot ---
 
@@ -151,25 +161,12 @@ func testBit*[T: BitInteger](v: T, bit: int): bool {.inline.} =
 
 # --- byteSwap ---
 
-const HardwareBswap = not defined(wasm32) and
-                      (defined(amd64) or defined(arm64) or not defined(nimNativeBackend))
-  ## Where the `Bswap` intrinsic has a lowering: every C/LLVM target (a GCC
-  ## builtin) and the native targets its row lists (`bswap`, `rev`). The web
-  ## back end and the 32-bit native targets swap with shifts instead.
-
-when HardwareBswap:
-  func bswapIns(x: uint16): uint16 {.intrinsic: "Bswap".}
-  func bswapIns(x: uint32): uint32 {.intrinsic: "Bswap".}
-  func bswapIns(x: uint64): uint64 {.intrinsic: "Bswap".}
-else:
-  func bswapIns(x: uint16): uint16 {.inline.} = (x shl 8) or (x shr 8)
-  func bswapIns(x: uint32): uint32 {.inline.} =
-    let y = ((x and 0x00FF00FF'u32) shl 8) or ((x shr 8) and 0x00FF00FF'u32)
-    result = (y shl 16) or (y shr 16)
-  func bswapIns(x: uint64): uint64 {.inline.} =
-    let lo = bswapIns(uint32(x and 0xFFFF_FFFF'u64))
-    let hi = bswapIns(uint32(x shr 32))
-    result = (uint64(lo) shl 32) or uint64(hi)
+# The swap itself is defined once, in `system/countbits_impl` (an
+# instruction where the target has one, shifts elsewhere); this module
+# only adapts it to the narrower widths.
+func bswapIns(x: uint16): uint16 {.inline.} = bitBswap16(x)
+func bswapIns(x: uint32): uint32 {.inline.} = bitBswap32(x)
+func bswapIns(x: uint64): uint64 {.inline.} = bitBswap64(x)
 
 func byteSwap*(x: uint8): uint8 {.inline.} =
   ## Reverses the byte order of `x`; a single byte is its own swap.
