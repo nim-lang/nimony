@@ -45,17 +45,12 @@ when defined(nimNativeBackend):
     func stlr32(v: uint32; p: ptr uint32) {.instruction: "stlr".}
     func stlr64(v: uint64; p: ptr uint64) {.instruction: "stlr".}
     func ldaxrIns[T](p: ptr T): T {.instruction: "ldaxr".}
-    func stlxr8(v: uint8; p: ptr uint8): uint8 {.instruction: "stlxr".}
-    func stlxr16(v: uint16; p: ptr uint16): uint16 {.instruction: "stlxr".}
-    func stlxr32(v: uint32; p: ptr uint32): uint32 {.instruction: "stlxr".}
-    func stlxr64(v: uint64; p: ptr uint64): uint64 {.instruction: "stlxr".}
+    func stlxrIns[T](v: T; p: ptr T): T {.instruction: "stlxr".}
     func dmbIns() {.instruction: "dmb".}
     func yieldIns() {.instruction: "yield".}
   when defined(arm):
     func ldrexIns[T](p: ptr T): T {.instruction: "ldrex".}
-    func strex8(v: uint8; p: ptr uint8): uint8 {.instruction: "strex".}
-    func strex16(v: uint16; p: ptr uint16): uint16 {.instruction: "strex".}
-    func strex32(v: uint32; p: ptr uint32): uint32 {.instruction: "strex".}
+    func strexIns[T](v: T; p: ptr T): T {.instruction: "strex".}
     func dmbIns() {.instruction: "dmb".}
     func yieldIns() {.instruction: "yield".}
   when defined(riscv32):
@@ -99,17 +94,13 @@ when defined(nimNativeBackend):
 
   func storeExcl[T](v: T; p: ptr T): uint32 =
     when defined(arm64):
-      when sizeof(T) == 8: result = uint32(stlxr64(cast[uint64](v), cast[ptr uint64](p)))
-      elif sizeof(T) == 4: result = uint32(stlxr32(cast[uint32](v), cast[ptr uint32](p)))
-      elif sizeof(T) == 2: result = uint32(stlxr16(cast[uint16](v), cast[ptr uint16](p)))
-      else: result = uint32(stlxr8(cast[uint8](v), cast[ptr uint8](p)))
+      result = cast[uint32](stlxrIns(v, p))
     elif defined(arm):
       when sizeof(T) == 8:
         doAssert false, "64-bit atomics have no Cortex-M excl form"
         result = 1'u32
-      elif sizeof(T) == 4: result = uint32(strex32(cast[uint32](v), cast[ptr uint32](p)))
-      elif sizeof(T) == 2: result = uint32(strex16(cast[uint16](v), cast[ptr uint16](p)))
-      else: result = uint32(strex8(cast[uint8](v), cast[ptr uint8](p)))
+      else:
+        result = cast[uint32](strexIns(v, p))
     else:
       p[] = v
       result = 0'u32

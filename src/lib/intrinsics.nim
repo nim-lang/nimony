@@ -1421,7 +1421,7 @@ const
                  params: PtrUn, roles: AllIn, ret: ptValW,
                  widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
     IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,          # stlxr
-                 params: ValPtr, roles: AllIn, ret: ptAnyIntW,
+                 params: ValPtr, roles: AllIn, ret: ptValW,
                  widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
     IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,          # ldar
                  params: PtrUn, roles: AllIn, ret: ptValW,
@@ -1433,7 +1433,7 @@ const
                  params: PtrUn, roles: AllIn, ret: ptValW,
                  widths: {8'u8, 16'u8, 32'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
     IntrinsicRow(cls: icPinned, targets: {ThumbM}, arity: 2,       # strex
-                 params: ValPtr, roles: AllIn, ret: ptAnyIntW,
+                 params: ValPtr, roles: AllIn, ret: ptValW,
                  widths: {8'u8, 16'u8, 32'u8}, tie: -1, effects: {}, uses: {}, defs: {}),
     IntrinsicRow(cls: icPinned, targets: {Rv32}, arity: 1,         # lrw
                  params: PtrUn, roles: AllIn, ret: ptValW,
