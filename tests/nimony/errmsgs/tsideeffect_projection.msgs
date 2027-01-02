@@ -1,0 +1,12 @@
+tests/nimony/errmsgs/tsideeffect_projection.nim(22, 31) Error: cannot call a routine with side effects from a `.noSideEffect` context
+tests/nimony/errmsgs/tsideeffect_projection.nim(24, 31) Error: cannot call a routine with side effects from a `.noSideEffect` context
+tests/nimony/errmsgs/tsideeffect_projection.nim(26, 31) Error: cannot call a routine with side effects from a `.noSideEffect` context
+tests/nimony/errmsgs/tsideeffect_projection.nim(28, 31) Error: cannot call a routine with side effects from a `.noSideEffect` context
+tests/nimony/errmsgs/tsideeffect_projection.nim(30, 31) Error: cannot call a routine with side effects from a `.noSideEffect` context
+tests/nimony/errmsgs/tsideeffect_projection.nim(32, 31) Error: cannot call a routine with side effects from a `.noSideEffect` context
+tests/nimony/errmsgs/tsideeffect_projection.nim(34, 31) Error: cannot call a routine with side effects from a `.noSideEffect` context
+tests/nimony/errmsgs/tsideeffect_projection.nim(36, 31) Error: cannot call a routine with side effects from a `.noSideEffect` context
+tests/nimony/errmsgs/tsideeffect_projection.nim(38, 33) Error: cannot call a routine with side effects from a `.noSideEffect` context
+tests/nimony/errmsgs/tsideeffect_projection.nim(40, 31) Error: use of global/thread-local variable 'g' in .noSideEffect context
+tests/nimony/errmsgs/tsideeffect_projection.nim(42, 31) Error: use of global/thread-local variable 'g' in .noSideEffect context
+tests/nimony/errmsgs/tsideeffect_projection.nim(49, 12) Error: cannot call a routine with side effects from a `.noSideEffect` context
